@@ -10,30 +10,7 @@
 
 <img width="638" height="479" alt="nwfetch" src="https://github.com/user-attachments/assets/febfe88c-9a03-4a39-b7d3-1f21a3ac1d9c" />
 
-x64 operating system written in C and NASM
-
-## Features
-
-- VGA text mode
-- PS/2 keyboard
-- Command shell
-- Calculator
-- Command history
-- Games
-- Colors
-- Time
-- Automatic terminal scrolling
-- Save files (disk)
-- Kernel panic Safe/Fatal
-- Compiler
-- Network
-- .nwo files inside of OS
-- UEFI/Legacy bios
-- e1000 / RTL8139 network drivers (auto-detected)
-- xHCI
-- ahci
-- liveboot
-- many audio drivers
+x64 operating system written in C and NASM from scratch
 
 ## ⚠️ Official Developer Account Update
 
@@ -123,7 +100,7 @@ qemu-system-x86_64 \
     -display sdl,grab-mod=rctrl
 ```
 
-(Before this, make sure that you has a disk)
+(Before this, make sure that you has a virtual img/vdi disk)
 
 ```bash
 qemu-img create -f raw disk.img 50M
