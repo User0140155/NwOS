@@ -18,7 +18,11 @@ void settings_load(void)
     }
 
     if (sys_dir == -1)
+    {
+        /* No legacy sys.conf dir; still try /etc configs */
+        etc_config_load();
         return;
+    }
 
     current_dir = sys_dir;
 
@@ -47,6 +51,10 @@ void settings_load(void)
 
         if (cfg_find_key(buffer, "setup_complete", value, sizeof(value)))
             cfg_setup_complete = (strcmp(value, "1") == 0);
+
+        if (cfg_find_key(buffer, "lang", value, sizeof(value)) ||
+            cfg_find_key(buffer, "lang_def", value, sizeof(value)))
+            ui_lang_set(value);
 
         if (cfg_find_key(buffer, "prompt", value, sizeof(value)))
         {
@@ -85,6 +93,9 @@ void settings_load(void)
     }
 
     current_dir = prev_dir;
+
+    /* /etc configs override legacy sys.conf when present */
+    etc_config_load();
 }
 
 void cfg_append(char* out, int* pos, int max, const char* key, const char* value)

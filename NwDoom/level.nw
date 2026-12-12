@@ -1,0 +1,54 @@
+#include <nwc.h>
+
+/* NwDoom level module. The map is owned by main() and shared via `global`. */
+
+0A level_init() {
+    global map;
+    1A i = 0;
+
+    while (i < 64) {
+        map[i] = 0;
+        i = i + 1;
+    }
+
+    /* Outer walls. */
+    i = 0;
+    while (i < 8) {
+        map[i] = 1;
+        map[56 + i] = 1;
+        map[i * 8] = 1;
+        map[i * 8 + 7] = 1;
+        i = i + 1;
+    }
+
+    /* A few interior blocks so the maze is not empty. */
+    map[2 * 8 + 4] = 1;
+    map[3 * 8 + 4] = 1;
+    map[4 * 8 + 4] = 1;
+    map[4 * 8 + 2] = 1;
+    map[5 * 8 + 2] = 1;
+    map[2 * 8 + 2] = 1;
+}
+
+1A level_wall(1A mx, 1A my) {
+    global map;
+
+    if (mx < 0 || my < 0 || mx > 7 || my > 7) { return 1; }
+    return map[my * 8 + mx];
+}
+
+/* Cheap line-of-sight test for shotgun hits and monster chasing. */
+1A level_clear(1A x0, 1A y0, 1A x1, 1A y1) {
+    1A i = 1;
+    1A steps = 24;
+    1A sx = 0;
+    1A sy = 0;
+
+    while (i < steps) {
+        sx = x0 + (x1 - x0) * i / steps;
+        sy = y0 + (y1 - y0) * i / steps;
+        if (level_wall(sx / 256, sy / 256) == 1) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}

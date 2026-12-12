@@ -1,0 +1,105 @@
+#include <nwc.h>
+
+/* NwOS Snake - NwC 2.0.0 graphical port.
+ * Arrow keys steer, ESC quits. Eat food to grow. */
+
+1A main() {
+    1A sx[200];
+    1A sy[200];
+    1A len = 4;
+    1A dir = 1;
+    1A next = 1;
+    1A hx = 15;
+    1A hy = 10;
+    1A fx = 22;
+    1A fy = 10;
+    1A score = 0;
+    1A key = 0;
+    1A i = 0;
+    1A dead = 0;
+    1A tick = 0;
+
+    sx[0] = 15; sy[0] = 10;
+    sx[1] = 14; sy[1] = 10;
+    sx[2] = 13; sy[2] = 10;
+    sx[3] = 12; sy[3] = 10;
+
+    while (dead == 0) {
+        key = nw::pollkey();
+        if (key == ESC) { break; }
+        if (key == LEFT && dir != 1)  { next = 2; }
+        if (key == RIGHT && dir != 2) { next = 1; }
+        if (key == UP && dir != 3)    { next = 4; }
+        if (key == DOWN && dir != 4)  { next = 3; }
+
+        tick = tick + 1;
+        if (tick >= 6) {
+            tick = 0;
+            dir = next;
+
+            if (dir == 1) { hx = hx + 1; }
+            if (dir == 2) { hx = hx - 1; }
+            if (dir == 3) { hy = hy + 1; }
+            if (dir == 4) { hy = hy - 1; }
+
+            if (hx < 0 || hx >= 40 || hy < 0 || hy >= 30) { dead = 1; }
+
+            i = 0;
+            while (i < len) {
+                if (sx[i] == hx && sy[i] == hy) { dead = 1; }
+                i = i + 1;
+            }
+
+            if (dead == 0) {
+                i = len;
+                while (i > 0) {
+                    sx[i] = sx[i - 1];
+                    sy[i] = sy[i - 1];
+                    i = i - 1;
+                }
+                sx[0] = hx;
+                sy[0] = hy;
+
+                if (hx == fx && hy == fy) {
+                    score = score + 10;
+                    len = len + 1;
+                    if (len > 199) { len = 199; }
+                    fx = (fx * 7 + 13) % 40;
+                    fy = (fy * 11 + 7) % 30;
+                }
+            }
+        }
+
+        nw::clear();
+        nw::rect(0, 0, 800, 600, 0x00101820);
+
+        /* food */
+        nw::rect(fx * 20 + 4, fy * 20 + 4, 12, 12, 0xFF4040);
+
+        /* snake */
+        i = 0;
+        while (i < len) {
+            if (i == 0) { nw::rect(sx[i] * 20 + 2, sy[i] * 20 + 2, 16, 16, 0x40FF60); }
+            else { nw::rect(sx[i] * 20 + 3, sy[i] * 20 + 3, 14, 14, 0x20A040); }
+            i = i + 1;
+        }
+
+        nw::text(10, 610, 0x00FFFFFF, "SNAKE - arrows to steer, ESC to quit, score: ");
+        nw::number(360, 610, 0x00FFFFFF, score);
+        nw::flush();
+        sleep(30);
+    }
+
+    if (dead == 1) {
+        nw::text(300, 300, 0xFFFF40, "GAME OVER");
+        nw::flush();
+        /* Never block here: a stuck getkey looked like a frozen OS. */
+        i = 0;
+        while (i < 60) {
+            nw::pollkey();
+            sleep(50);
+            i = i + 1;
+        }
+    }
+    return 0;
+}

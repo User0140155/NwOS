@@ -38,13 +38,11 @@ int utf8_next(const char **cursor, uint32_t *codepoint)
         goto invalid;
     }
 
-    /* Every following byte must be a continuation byte. */
     for (unsigned int i = 1; i < len; i++) {
         if (s[i] == 0 || !is_continuation(s[i]))
             goto invalid;
     }
 
-    /* Reject overlong encodings and invalid Unicode ranges. */
     if (len == 3) {
         if (b0 == 0xE0u && s[1] < 0xA0u)
             goto invalid;
@@ -67,7 +65,7 @@ int utf8_next(const char **cursor, uint32_t *codepoint)
     return 1;
 
 invalid:
-    *codepoint = 0xFFFDu; /* Unicode replacement character */
+    *codepoint = 0xFFFDu;
     *cursor = (const char *)(s + 1);
     return 1;
 }

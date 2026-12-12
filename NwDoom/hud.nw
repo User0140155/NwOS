@@ -1,0 +1,40 @@
+#include <nwc.h>
+
+/* NwDoom HUD module. */
+
+0A hud_draw() {
+    global hp;
+    global ammo;
+    global score;
+    global dir;
+    global mdead;
+    global flash;
+    1A kills = 0;
+    1A i = 0;
+
+    while (i < 4) {
+        if (mdead[i] == 1) { kills = kills + 1; }
+        i = i + 1;
+    }
+
+    nw::rect(0, 0, 1280, 34, 0x00101820);
+    nw::text(12, 8, 0x00FFFFFF, "NwDOOM  HP:");
+    nw::number(130, 8, 0x00FF6060, hp);
+    nw::text(190, 8, 0x00FFFFFF, "AMMO:");
+    nw::number(280, 8, 0x00FFD070, ammo);
+    nw::text(350, 8, 0x00FFFFFF, "SCORE:");
+    nw::number(450, 8, 0x0060FF90, score);
+    nw::text(560, 8, 0x00FFFFFF, "ANGLE:");
+    nw::number(650, 8, 0x00D0ECFF, dir);
+    nw::text(740, 8, 0x00FFFFFF, "KILLS:");
+    nw::number(820, 8, 0x00FF8080, kills);
+    nw::text(900, 8, 0x00FFFFFF, "SHOTGUN");
+    nw::text(1160, 8, 0x00FFFFFF, "ESC=exit");
+
+    if (flash > 0) {
+        nw::rect(0, 0, 1280, 10, 0x00C01010);
+        nw::rect(0, 710, 1280, 10, 0x00C01010);
+        nw::rect(0, 0, 10, 720, 0x00C01010);
+        nw::rect(1270, 0, 10, 720, 0x00C01010);
+    }
+}

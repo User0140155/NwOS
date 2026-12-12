@@ -1,6 +1,8 @@
 #ifndef KERNEL_H
 #define KERNEL_H
 
+#include <stdint.h>
+
 #define FS_DIR_LBA       200
 #define FS_DIR_SECTORS   10
 #define FS_DATA_LBA      (FS_DIR_LBA + FS_DIR_SECTORS)
@@ -8,10 +10,10 @@
 /* VERSIONS + NAME */
 
 #define OS_NAME            "NwOS"
-#define OS_VERSION_MAJOR   1
-#define OS_VERSION_MINOR   6
-#define OS_VERSION_PATCH   2
-#define OS_MADE_DATE      "2026.08.27"
+#define OS_VERSION_MAJOR   2
+#define OS_VERSION_MINOR   0
+#define OS_VERSION_PATCH   0
+#define OS_MADE_DATE      "2026.11.29"
 
 #define OS_STR_HELPER(x)   #x
 #define OS_STR(x)          OS_STR_HELPER(x)
@@ -27,7 +29,7 @@ int strcmp(const char* a, const char* b);
 void print_int(int number);
 void print_error(const char* text);
 void print_success(const char* text);
-void putchar_os(char c);
+void putchar_os(uint32_t c);
 void change_p_color(void);
 void print_shell_p(void);
 void shell(void);
@@ -70,6 +72,8 @@ int fs_path_is_file(const char* path);
 int fs_write_binary_path(const char* path, const unsigned char* data, unsigned int size);
 int fs_delete_file_path(const char* path);
 int fs_run_nwo_path(const char* path);
+int fs_run_nwo_path_args(const char* path, int argc,
+                         const char* const* argv);
 void fs_read(const char* name);
 void fs_edit(const char* name, const char* text);
 void fs_delete(const char* name);
@@ -100,6 +104,8 @@ int  fs_drive_index_by_letter(char letter);
 char fs_get_drive_letter(void);
 
 void fs_format_disk(int drive_idx);
+void fs_format_disk_empty(void);
+void fs_scratch_init(void);
 int fs_install_format_partition(int drive_idx, unsigned int partition_lba);
 
 void installer(void);

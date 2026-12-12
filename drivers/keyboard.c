@@ -820,7 +820,8 @@ void keyboard_init(void)
 int keyboard_pollkey(void) {
     int key;
     uint8_t event_modifiers=0;
-    if (!xhci_keyboard_ready()) (void)xhci_init();
+    static unsigned int xhci_retry = 0;
+    if (!xhci_keyboard_ready() && (++xhci_retry & 255u) == 0) (void)xhci_init();
     xhci_poll();
     {
         uint64_t flags=keyboard_irq_save();
@@ -856,8 +857,13 @@ int keyboard_getkey(void)
     if (gui_term_capture && !gui_term_interactive)
         return gui_term_fake_key();
 
-    while ((key=keyboard_pollkey())==KEY_NONE) cpu_relax();
+    while ((key=keyboard_pollkey())==KEY_NONE)
+    {
+        if (keyboard_take_ctrl_c()) return 3;
+        cpu_relax();
+    }
 
+    if (key == 3) (void)keyboard_take_ctrl_c();
     return key;
 
 }

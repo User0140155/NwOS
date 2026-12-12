@@ -18,12 +18,10 @@ __pycache__/
 build/
 compiler/builded/
 compiler/nwc
-# for me (help, commands, recovery, ...)
 cloc
 nwimg
 chars
 sysrecov
-apply_nwc_f5.py
 payload/
 refresh_nwc.sh
 .backup-nwc-before-modern-gui-20261029-214819/
@@ -37,3 +35,12 @@ license.text.txt
 nwasm.md
 builded/
 gui.md
+# vendored port build outputs
+ports/nasm/build/
+ports/nasm/build-musl/
+ports/nasm/nasm/Makefile
+ports/nasm/nasm/config/config.h
+ports/nasm/nasm/doc/Makefile
+ports/nasm/nasm/misc/Makefile
+ports/nasm/nasm/test/Makefile
+ports/python/build/

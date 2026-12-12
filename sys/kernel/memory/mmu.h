@@ -25,5 +25,6 @@ void mmu_write_cr3(uint64_t cr3);
    and maps [phys, phys+size) as user-accessible in the user CR3. Returns user CR3
    physical address, or 0 on failure. */
 uint64_t mmu_create_user_space(uint64_t phys, uint64_t size);
+uint64_t mmu_create_user_space_at(uint64_t phys, uint64_t size, uint64_t vaddr);
 
 #endif

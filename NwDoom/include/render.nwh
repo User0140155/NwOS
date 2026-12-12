@@ -1,0 +1,5 @@
+#def NWDOOM_RENDER_NWH
+
+0A render_frame();
+
+#end

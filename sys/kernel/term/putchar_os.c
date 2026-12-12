@@ -1,8 +1,40 @@
 #include "nwos_internal.h"
 
 extern int gui_term_capture;
-void gui_term_putc(char c);
+void gui_term_putc(uint32_t c);
 void gui_term_clear(void);
+unsigned long long timer_ms(void);
+
+/* A full-screen repaint is only needed when the text scrolled.  During a
+ * burst (cat, ls -R, build logs) coalesce those repaints so the CPU spends
+ * its time producing text instead of redrawing the whole viewport. */
+static unsigned long long scroll_render_ms = 0;
+static int scroll_render_pending = 0;
+
+static void terminal_request_scroll_render(void)
+{
+    unsigned long long now = timer_ms();
+
+    if (scroll_render_ms != 0 && now - scroll_render_ms < 40)
+    {
+        scroll_render_pending = 1;
+        return;
+    }
+
+    scroll_render_ms = now;
+    scroll_render_pending = 0;
+    render_view();
+}
+
+void terminal_flush_output(void)
+{
+    if (!scroll_render_pending)
+        return;
+
+    scroll_render_pending = 0;
+    scroll_render_ms = timer_ms();
+    render_view();
+}
 
 void clear(void)
 {
@@ -43,8 +75,24 @@ void scroll_view_down(void)
         render_view();
     }
 }
-void putchar_os(char c)
+void putchar_os(uint32_t c)
 {
+#if NWOS_DEBUG_SERIAL
+    if (c < 0x80)
+        debug_serial_putc((char)c);
+    else if (c < 0x800)
+    {
+        debug_serial_putc((char)(0xC0 | (c >> 6)));
+        debug_serial_putc((char)(0x80 | (c & 0x3F)));
+    }
+    else
+    {
+        debug_serial_putc((char)(0xE0 | (c >> 12)));
+        debug_serial_putc((char)(0x80 | ((c >> 6) & 0x3F)));
+        debug_serial_putc((char)(0x80 | (c & 0x3F)));
+    }
+#endif
+
     if (gui_term_capture)
     {
         gui_term_putc(c);
@@ -70,11 +118,10 @@ void putchar_os(char c)
 
         if (fb_is_available())
         {
-            if (force_render || old_count >= HEIGHT)
-            {
-
+            if (force_render)
                 render_view();
-            }
+            else if (old_count >= HEIGHT)
+                terminal_request_scroll_render();
             else
             {
                 terminal_draw_row(old_count, old_count);
@@ -133,7 +180,7 @@ void putchar_os(char c)
         if (fb_is_available())
         {
             if (old_count >= HEIGHT)
-                render_view();
+                terminal_request_scroll_render();
             else
             {
                 terminal_draw_row(old_count, old_count);
@@ -154,8 +201,10 @@ void putchar_os(char c)
 
         if (fb_is_available())
         {
-            if (force_render || old_count >= HEIGHT)
+            if (force_render)
                 render_view();
+            else if (old_count >= HEIGHT)
+                terminal_request_scroll_render();
             else
             {
                 terminal_draw_row(old_count, old_count);

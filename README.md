@@ -1,11 +1,3 @@
-```text
-  _   _           ____   _____ 
- | \ | |         / __ \ / ____|
- |  \| |_      _| |  | | (___  
- | . ` \ \ /\ / / |  | |\___ \ 
- | |\  |\ V  V /| |__| |____) |
- |_| \_| \_/\_/  \____/|_____/ 
-```
 # NwOS
 
 <img width="638" height="479" alt="nwfetch" src="https://github.com/user-attachments/assets/febfe88c-9a03-4a39-b7d3-1f21a3ac1d9c" />
@@ -73,6 +65,79 @@ learn NwC (tutorial file: NWCTutorial)
 - 7.Math Quiz
 - 8.Hangman
 - 9.Tic Tac Toe
+
+## Language
+The installer offers English, Russian and Ukrainian (keys `1`, `2`, `3`).
+The selection is stored in `/sys/sys.conf` as `lang=en|ru|uk` and applies to
+the shell, help, settings, boot messages and GUI dialogs. Cyrillic text is
+rendered by the built-in framebuffer font; command names and typed fields stay
+in ASCII.
+
+## Python
+
+A Python 3 subset runs directly on NwOS. Install the examples and start the
+interpreter from the shell:
+
+```bash
+nw install python
+python /home/python/hello.py
+python /home/python/selftest.py
+python                      # interactive REPL, exit() to leave
+```
+
+`.py` files can also be started by path (`/home/python/demo.py`) or with
+`run`. The runtime supports the usual control flow, functions, strings,
+lists, dicts, slicing, file I/O, `input()` and the `math`, `random`, `time`,
+`sys` and `os` modules. It is a kernel-native subset rather than a userspace
+CPython build; the upstream CPython tree is kept as a reference under
+`ports/python/cpython/`. See [ports/python/python.port.md](ports/python/python.port.md)
+for the full feature list and limits.
+
+The `NwDoom`, `rotcube`, `snake` and `tictactoe` demos are also installable
+local packages:
+
+```bash
+nw install NwDoom
+nw run NwDoom
+```
+
+## NASM, linking and BookLang
+
+NASM 3.02 is available as an installable package. Object files produced with
+`nasm -f elf64` can be linked inside NwOS with `link`; no host linker is
+needed:
+
+```bash
+nw install nasm
+nw install BookLang
+cd /home/nasm
+nasm -f elf64 hello64.asm -o hello64.o
+link hello64.o -o hello64.nwo        # compact NWO64 image
+link hello64.o -o hello64.elf        # normal ELF64 executable
+run hello64.elf
+```
+
+`link` also accepts several objects and resolves global symbols between them.
+The `BookLang` package copies a getting-started guide, full NASM and Python
+syntax references and example programs to `/home/BookLang/`:
+
+```bash
+cat /home/BookLang/nasm.md
+cat /home/BookLang/python.md
+```
+
+## Editor and hex editor
+
+`edit <file>` opens the full-screen editor. It uses a dynamically allocated
+buffer, supports files up to 4 MiB and up to 1,000,000 lines, and keeps
+Home/End, Page Up/Page Down, Delete and horizontal scrolling for long lines.
+`Ctrl+S` saves, `Ctrl+X` exits and `F5` builds `.nw` sources.
+
+`hexview <file>` shows a hex and ASCII dump. `hexedit <file>` edits the first
+4096 bytes as hex or ASCII: `Tab` switches modes, `Ctrl+S` saves and `Esc`
+exits. Larger files are opened read-only so saving cannot truncate them. The
+shell input line itself supports Left/Right, Home/End, Delete and history
+recall while editing a command.
 
 ## Build and run
 

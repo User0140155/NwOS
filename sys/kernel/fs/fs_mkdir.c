@@ -34,7 +34,8 @@ void fs_ls(void) {
     print_title("\n=== DIRECTORY ===\n\n");
     int found = 0;
     for (int i = 0; i < fs_dir_cap; i++) {
-        if (directory[i].used && directory[i].parent == current_dir && i != 0) {
+        if (directory[i].used && directory[i].parent == current_dir && i != 0 &&
+            !fs_entry_hidden(i)) {
             if (directory[i].type == FS_TYPE_DIR) {
                 set_color(TERM_COLOR_LIGHT_BLUE);
                 print("  [DIR]  ");
@@ -56,33 +57,23 @@ void fs_ls(void) {
 }
 
 void fs_cd(const char* name) {
-    if (strcmp(name, "..") == 0) {
-        if (current_dir != 0) current_dir = directory[current_dir].parent;
+    int dir;
+
+    if (name == 0 || name[0] == '\0')
         return;
-    }
 
-    if (name[0] == '/') {
-        current_dir = 0;
-    }
+    dir = fs_resolve_dir_path(name);
 
-    const char* search_name = name;
-    if (name[0] == '/') search_name = name + 1;
-
-    for (int i = 0; i < fs_dir_cap; i++) {
-        if (directory[i].used && directory[i].type == FS_TYPE_DIR &&
-            directory[i].parent == current_dir &&
-            strcmp(directory[i].name, search_name) == 0) {
-            current_dir = i;
-            return;
-        }
-    }
+    if (dir >= 0)
+        current_dir = (uint16_t)dir;
 }
 
 int fs_dir_count(void)
 {
     int n = 0;
     for (int i = 0; i < fs_dir_cap; i++)
-        if (directory[i].used && directory[i].parent == current_dir && i != 0) n++;
+        if (directory[i].used && directory[i].parent == current_dir &&
+            i != 0 && !fs_entry_hidden(i)) n++;
     return n;
 }
 
@@ -91,7 +82,8 @@ int fs_dir_entry(int index, const char** name, int* type, unsigned int* size)
     int n = 0;
     for (int i = 0; i < fs_dir_cap; i++)
     {
-        if (directory[i].used && directory[i].parent == current_dir && i != 0)
+        if (directory[i].used && directory[i].parent == current_dir &&
+            i != 0 && !fs_entry_hidden(i))
         {
             if (n == index)
             {

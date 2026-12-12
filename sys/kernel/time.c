@@ -43,6 +43,7 @@
 #include "video_config.h"
 
 #include <stdint.h>
+#include "nwos_internal.h"
 
 void sleep(unsigned int ms)
 {

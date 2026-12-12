@@ -7,7 +7,7 @@ int login_prompt(void)
 
     if (!root_password_is_set())
     {
-        print_error("Login is enabled but no account password is configured.\n");
+        print_error(ui_str(UI_LOGIN_NO_PASSWORD));
         return 0;
     }
 
@@ -17,11 +17,12 @@ int login_prompt(void)
         char password[64] = {0};
         int valid = 0;
 
-        print("\n" OS_NAME " login: ");
+        print("\n" OS_NAME);
+        print(ui_str(UI_LOGIN_LABEL));
         read_line(username, sizeof(username));
         if (strcmp(username, cfg_user) == 0)
         {
-            print("Password: ");
+            print(ui_str(UI_PASSWORD_LABEL));
             if (read_password(password, sizeof(password)) > 0)
                 valid = verify_root_password(password);
         }
@@ -31,14 +32,14 @@ int login_prompt(void)
 
         if (valid)
         {
-            print_success("Login successful.\n");
+            print_success(ui_str(UI_LOGIN_SUCCESS));
             return 1;
         }
 
-        print_error("Login incorrect.\n");
+        print_error(ui_str(UI_LOGIN_INCORRECT));
         sleep(750);
     }
 
-    print_error("Too many failed login attempts. Reboot to try again.\n");
+    print_error(ui_str(UI_LOGIN_LOCKED));
     return 0;
 }

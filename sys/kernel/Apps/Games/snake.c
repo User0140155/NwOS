@@ -4,7 +4,7 @@
 #include <stdint.h>
 
 extern void print(const char* text);
-extern void putchar_os(char c);
+extern void putchar_os(uint32_t c);
 extern void print_int(int number);
 extern void print_success(const char* text);
 extern void print_error(const char* text);

@@ -315,22 +315,22 @@ static int installer_read_partition_size(unsigned int max_mib,
         int x = ((int)fb_get_width() - w) / 2;
         int y = ((int)fb_get_height() - h) / 2;
         fb_clear(COLOR_BLUE);
-        gui_draw_window(x, y, w, h, "NwOS partition size");
+        gui_draw_window(x, y, w, h, ui_str(UI_PART_SIZE_TITLE));
         gui_draw_text(x + 24, y + 65,
-                      "Choose how much of the selected free region NwOS may use.", COLOR_BLACK);
+                      ui_str(UI_PART_SIZE_DESC), COLOR_BLACK);
         gui_draw_text(x + 24, y + 100,
-                      "Minimum: 2 MiB. Maximum available:", COLOR_DARK_GRAY);
+                      ui_str(UI_PART_SIZE_MIN), COLOR_DARK_GRAY);
         gui_draw_text(x + 330, y + 100, max_text, COLOR_BLACK);
-        gui_draw_text(x + 400, y + 100, "MiB", COLOR_BLACK);
+        gui_draw_text(x + 400, y + 100, ui_str(UI_PART_SIZE_MIB), COLOR_BLACK);
         gui_draw_text(x + 24, y + 145,
-                      "Type a size in MiB. Leave empty to use all available space.", COLOR_DARK_GRAY);
+                      ui_str(UI_PART_SIZE_HINT), COLOR_DARK_GRAY);
         gui_rect(x + 20, y + 190, w - 40, 42, COLOR_WHITE);
         gui_draw_text(x + 32, y + 203, input, COLOR_BLACK);
         if (invalid)
             gui_draw_text(x + 24, y + 250,
-                          "Invalid size. Enter a whole number within the shown range.", COLOR_RED);
+                          ui_str(UI_PART_SIZE_INVALID), COLOR_RED);
         gui_draw_text(x + 24, y + h - 42,
-                      "Enter: accept   Backspace: delete   Esc: cancel", COLOR_DARK_GRAY);
+                      ui_str(UI_PART_SIZE_KEY), COLOR_DARK_GRAY);
 
         int key = keyboard_getkey();
         if (key == KEY_ENTER)
@@ -1099,16 +1099,16 @@ static int installer_choose_free_region(const installer_mbr_layout_t* layout,
         int x = ((int)fb_get_width() - w) / 2;
         int y = ((int)fb_get_height() - h) / 2;
         fb_clear(COLOR_BLUE);
-        gui_draw_window(x, y, w, h, "Manual partition selection");
+        gui_draw_window(x, y, w, h, ui_str(UI_FREE_REGION_TITLE));
         gui_draw_text(x + 202, y + 580,
                     "copyright (c) User0140155 2026", COLOR_WHITE);
         gui_draw_text(x + 276, y + 595,
                     "NwOS", COLOR_WHITE);
         gui_draw_text(x + 20, y + 48,
-                      "Choose an unallocated MBR region. Existing partitions are untouched.",
+                      ui_str(UI_FREE_REGION_DESC),
                       COLOR_BLACK);
         gui_draw_text(x + 20, y + 72,
-                      "Choose a size after selecting this free region; unused space stays free.",
+                      ui_str(UI_FREE_REGION_NOTE),
                       COLOR_DARK_GRAY);
 
         for (int i = 0; i < layout->region_count; ++i)
@@ -1129,10 +1129,10 @@ static int installer_choose_free_region(const installer_mbr_layout_t* layout,
             start_buf[pos] = '\0';
 
             int q = 0;
-            const char* prefix = "Start LBA ";
+            const char* prefix = ui_str(UI_START_LBA);
             while (*prefix) line[q++] = *prefix++;
             for (int j = 0; start_buf[j]; ++j) line[q++] = start_buf[j];
-            const char* middle = "  |  free: ";
+            const char* middle = ui_str(UI_FREE_LABEL);
             while (*middle) line[q++] = *middle++;
             for (int j = 0; free_buf[j] && q < (int)sizeof(line)-1; ++j) line[q++] = free_buf[j];
             line[q] = '\0';
@@ -1148,7 +1148,7 @@ static int installer_choose_free_region(const installer_mbr_layout_t* layout,
         }
 
         gui_draw_text(x + 20, y + h - 42,
-                      "Up/Down: select   Enter: choose   Esc: cancel", COLOR_DARK_GRAY);
+                      ui_str(UI_FREE_REGION_KEY), COLOR_DARK_GRAY);
         int key = keyboard_getkey();
         if (key == KEY_UP)
             selected = (selected - 1 + layout->region_count) % layout->region_count;
@@ -1194,7 +1194,7 @@ static int installer_read_typed_word(const char* title,
         gui_rect(x + 20, y + 190, w - 40, 42, COLOR_WHITE);
         gui_draw_text(x + 32, y + 203, input, COLOR_BLACK);
         gui_draw_text(x + 24, y + h - 42,
-                      "Type the word exactly   Enter: confirm   Esc: cancel",
+                      ui_str(UI_TYPED_WORD_KEY),
                       COLOR_DARK_GRAY);
 
         int key = keyboard_getkey();
@@ -1234,21 +1234,21 @@ static int installer_read_typed_confirmation(char* output, int capacity)
         int x = ((int)fb_get_width() - w) / 2;
         int y = ((int)fb_get_height() - h) / 2;
         fb_clear(COLOR_BLUE);
-        gui_draw_window(x, y, w, h, "Final confirmation");
+        gui_draw_window(x, y, w, h, ui_str(UI_FINAL_CONFIRM_TITLE));
         gui_draw_text(x + 202, y + 580,
                     "copyright (c) User0140155 2026", COLOR_WHITE);
         gui_draw_text(x + 276, y + 595,
                     "NwOS", COLOR_WHITE);
         gui_draw_text(x + 24, y + 70,
-                      "NwOS will create one partition in the selected free region.", COLOR_BLACK);
+                      ui_str(UI_FINAL_CONFIRM_L1), COLOR_BLACK);
         gui_draw_text(x + 24, y + 105,
-                      "No existing partition will be formatted or moved.", COLOR_GREEN);
+                      ui_str(UI_FINAL_CONFIRM_L2), COLOR_GREEN);
         gui_draw_text(x + 24, y + 160,
-                      "To continue, type INSTALL exactly:", COLOR_RED);
+                      ui_str(UI_FINAL_CONFIRM_PROMPT), COLOR_RED);
         gui_rect(x + 20, y + 190, w - 40, 42, COLOR_WHITE);
         gui_draw_text(x + 32, y + 203, output, COLOR_BLACK);
         gui_draw_text(x + 24, y + h - 42,
-                      "Enter: confirm   Backspace: delete   Esc: cancel", COLOR_DARK_GRAY);
+                      ui_str(UI_FINAL_CONFIRM_KEY), COLOR_DARK_GRAY);
 
         int key = keyboard_getkey();
         if (key == KEY_ENTER)
@@ -1292,27 +1292,190 @@ void installer_draw_preflight_warning(void)
     int x = ((int)fb_get_width() - w) / 2;
     int y = ((int)fb_get_height() - h) / 2;
     fb_clear(COLOR_BLUE);
-    gui_draw_window(x, y, w, h, "Important - disk safety");
-    gui_draw_text(x + 24, y + 70,
-                  "New installs use a separate FAT EFI boot partition and NwFS.", COLOR_GREEN);
-    gui_draw_text(x + 24, y + 110,
-                  "Updates replace only /sys/kernel.elf and EFI /BOOT/KERNEL.ELF.", COLOR_BLACK);
-    gui_draw_text(x + 24, y + 145,
-                  "Existing settings, user files, apps and other EFI files are preserved.", COLOR_GREEN);
-    gui_draw_text(x + 24, y + 185,
-                  "Whole-disk mode can replace MBR/GPT; part-disk mode needs MBR.", COLOR_RED);
-    gui_draw_text(x + 24, y + 225,
-                  "Back up important files before changing any partition table.", COLOR_BLACK);
-    gui_draw_text(x + 24, y + 265,
-                  "If no free space exists, cancel and create unallocated space", COLOR_DARK_GRAY);
-    gui_draw_text(x + 24, y + 285,
-                  "with a trusted partition manager in your current operating system.", COLOR_DARK_GRAY);
+    gui_draw_window(x, y, w, h, ui_str(UI_PREFLIGHT_TITLE));
+    gui_draw_text(x + 24, y + 70, ui_str(UI_PREFLIGHT_L1), COLOR_GREEN);
+    gui_draw_text(x + 24, y + 110, ui_str(UI_PREFLIGHT_L2), COLOR_BLACK);
+    gui_draw_text(x + 24, y + 145, ui_str(UI_PREFLIGHT_L3), COLOR_GREEN);
+    gui_draw_text(x + 24, y + 185, ui_str(UI_PREFLIGHT_L4), COLOR_RED);
+    gui_draw_text(x + 24, y + 225, ui_str(UI_PREFLIGHT_L5), COLOR_BLACK);
+    gui_draw_text(x + 24, y + 265, ui_str(UI_PREFLIGHT_L6), COLOR_DARK_GRAY);
+    gui_draw_text(x + 24, y + 285, ui_str(UI_PREFLIGHT_L7), COLOR_DARK_GRAY);
     gui_draw_text(x + 202, y + 580,
                   "copyright (c) User0140155 2026", COLOR_WHITE);
     gui_draw_text(x + 276, y + 595,
                   "NwOS", COLOR_WHITE);
-    gui_draw_text(x + 24, y + h - 42,
-                  "Enter: continue   Esc: return without writing to disk", COLOR_DARK_GRAY);
+    gui_draw_text(x + 24, y + h - 42, ui_str(UI_PREFLIGHT_KEY), COLOR_DARK_GRAY);
+}
+
+static int scratch_read_target_disk(char* out_letter)
+{
+    char buf[128];
+    if (!fs_read_text("disk.conf", buf, sizeof(buf)) &&
+        !fs_read_text("/installation/disk.conf", buf, sizeof(buf)))
+        return 0;
+    for (int i = 0; buf[i] != '\0'; i++)
+    {
+        if ((buf[i] == 'o' || buf[i] == 'O') && strncmp(buf + i, "ondisk=", 7) == 0)
+        {
+            char c = buf[i + 7];
+            if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+            if (c >= 'A' && c <= 'Z') { *out_letter = c; return 1; }
+        }
+    }
+    return 0;
+}
+
+int installer_scratch_install(void)
+{
+    char letter = 0;
+    int drive_idx;
+    unsigned int efi_start = 0;
+    unsigned int required_sectors = FS_MIN_SECTORS;
+    installer_mbr_layout_t layout;
+    ata_drive_t* target;
+    const unsigned char* esp_image = 0;
+    const unsigned char* bios_area = 0;
+    const unsigned char* kernel_image = 0;
+    unsigned int esp_image_size = 0;
+    unsigned int bios_area_size = 0;
+    unsigned int kernel_image_size = 0;
+
+    if (!nw_install_from_scratch)
+    {
+        print_error("Install is only available in install-from-scratch mode.\n");
+        print_error("Boot menu -> Install from scratch, configure /etc, then run install.\n");
+        return 0;
+    }
+
+    if (!scratch_read_target_disk(&letter))
+    {
+        print_error("Missing /installation/disk.conf with: ondisk=C\n");
+        print_error("Create /installation/, edit disk.conf, then run install.\n");
+        return 0;
+    }
+
+    if (!installer_find_multiboot_module(NWOS_KERNEL_MODULE,
+                                         &kernel_image, &kernel_image_size) ||
+        kernel_image_size == 0 ||
+        !installer_find_multiboot_module(NWOS_EFI_IMAGE_MODULE,
+                                         &esp_image, &esp_image_size) ||
+        esp_image_size != NWOS_EFI_IMAGE_BYTES)
+    {
+        print_error("Installer boot images are not available in this boot environment.\n");
+        return 0;
+    }
+
+    ata_init();
+    drive_idx = fs_drive_index_by_letter(letter);
+    if (drive_idx < 0 || drive_idx >= ata_drive_count())
+    {
+        print_error("Target disk not found: ");
+        putchar_os(letter);
+        print("\nUse 'disks' to see available disks.\n");
+        return 0;
+    }
+    target = ata_get_drive(drive_idx);
+    if (!target) { print_error("Target disk not found.\n"); return 0; }
+
+    {
+        unsigned int region_sectors = NWOS_EFI_PARTITION_SECTORS + FS_MIN_SECTORS;
+        int scan_status = installer_scan_mbr_layout(drive_idx, target->sectors,
+                                                     region_sectors, &layout);
+        if (scan_status != 1)
+        {
+            print_error("Cannot safely install on selected disk (need free MBR space).\n");
+            return 0;
+        }
+        if (layout.empty_slot_count < 2)
+        {
+            print_error("Not enough free MBR partition slots.\n");
+            return 0;
+        }
+        if (!installer_choose_free_region(&layout, region_sectors, 0, &efi_start))
+        {
+            print_error("No suitable free region found.\n");
+            return 0;
+        }
+        {
+            unsigned int region_capacity = installer_region_capacity(&layout, efi_start);
+            if (region_capacity <= NWOS_EFI_PARTITION_SECTORS + FS_MIN_SECTORS)
+            {
+                print_error("Selected region is too small.\n");
+                return 0;
+            }
+            required_sectors = region_capacity - NWOS_EFI_PARTITION_SECTORS;
+        }
+    }
+
+    print("Installing " OS_NAME " to disk ");
+    putchar_os(target->letter);
+    print(" using free space. Existing partitions preserved.\n");
+    print("Type INSTALL to continue: ");
+    {
+        char conf[24];
+        read_line(conf, sizeof(conf));
+        if (strcmp(conf, "INSTALL") != 0) { print("Cancelled.\n"); return 0; }
+    }
+
+    {
+        unsigned int partition_starts[2];
+        unsigned int partition_sizes[2];
+        unsigned char partition_types[2];
+        unsigned int nwfs_start = efi_start + NWOS_EFI_PARTITION_SECTORS;
+        partition_starts[0] = efi_start; partition_sizes[0] = NWOS_EFI_PARTITION_SECTORS; partition_types[0] = NWOS_EFI_PARTITION_TYPE;
+        partition_starts[1] = nwfs_start; partition_sizes[1] = required_sectors; partition_types[1] = NWOS_MBR_PARTITION_TYPE;
+
+        if (installer_add_mbr_partitions(drive_idx, &layout, partition_starts, partition_sizes, partition_types, 2, bios_area) != 0)
+        {
+            print_error("Failed to write partition table.\n");
+            return 0;
+        }
+
+        if (installer_write_disk_image(drive_idx, efi_start, esp_image, esp_image_size) != 0)
+        {
+            print_error("Failed to write EFI partition image.\n");
+            return 0;
+        }
+
+        if (installer_find_multiboot_module(NWOS_BIOS_AREA_MODULE, &bios_area, &bios_area_size) &&
+            bios_area_size == NWOS_BIOS_BOOT_AREA_BYTES && efi_start == NWOS_MBR_ALIGNMENT &&
+            installer_boot_area_is_blank(drive_idx, &layout, target->sectors))
+        {
+            (void)installer_write_bios_boot_area(drive_idx, bios_area);
+        }
+
+        if (fs_install_format_partition(drive_idx, nwfs_start) != 0)
+        {
+            print_error("Failed to create NwFS partition.\n");
+            return 0;
+        }
+
+        /* Persist /etc configs as configured by user into the installed system */
+        etc_config_save();
+
+        if (!installer_install_kernel_file(drive_idx, nwfs_start, kernel_image, kernel_image_size))
+        {
+            print_error("Warning: /sys/kernel.elf was not written (ESP boot may still work).\n");
+        }
+        /* also place kernel in /sys/kernel/ as requested */
+        {
+            fs_ram_mode = 0;
+            fs_set_drive(drive_idx);
+            fs_part_lba = nwfs_start;
+            fs_load();
+            if (fs_sb_ok)
+            {
+                fs_quiet = 1;
+                (void)fs_write_binary_path("/sys/kernel/kernel.elf", kernel_image, kernel_image_size);
+                fs_quiet = 0;
+                fs_save_directory();
+            }
+        }
+
+        print_success("Installation complete.\n");
+        print("Reboot and boot from disk.\n");
+        return 1;
+    }
 }
 
 void installer(void)
@@ -1355,7 +1518,7 @@ void installer(void)
     if (required_sectors == 0 ||
         required_sectors > 0xFFFFFFFFu - NWOS_EFI_PARTITION_SECTORS)
     {
-        print_error("Invalid NwFS layout size; refusing to install.\n");
+        print_error(ui_str(UI_I_LAYOUT_SIZE_INVALID));
         installer_cancelled = 1;
         return;
     }
@@ -1378,9 +1541,9 @@ void installer(void)
     if (n == 0)
     {
         fb_clear(COLOR_BLUE);
-        gui_draw_window(x, y, w, h, "Setup Error");
-        gui_draw_text(x + 20, y + 50, "No ATA disks were detected.", COLOR_RED);
-        gui_draw_text(x + 20, y + 80, "Add one in QEMU, for example:", COLOR_BLACK);
+        gui_draw_window(x, y, w, h, ui_str(UI_INSTALL_ERROR_TITLE));
+        gui_draw_text(x + 20, y + 50, ui_str(UI_NO_DISKS), COLOR_RED);
+        gui_draw_text(x + 20, y + 80, ui_str(UI_ADD_DISK), COLOR_BLACK);
         gui_draw_text(x + 20, y + 100,
                       "-drive file=disk.img,format=raw,if=ide,index=0", COLOR_DARK_GRAY);
         gui_draw_text(x + 202, y + 580,
@@ -1399,9 +1562,9 @@ void installer(void)
     while (!confirmed)
     {
         fb_clear(COLOR_BLUE);
-        gui_draw_window(x, y, w, h, "Step 1/3 - Select target disk");
+        gui_draw_window(x, y, w, h, ui_str(UI_STEP_DISK));
         gui_draw_text(x + 20, y + 40,
-                      "Detected disks (arrows select, Enter confirms):", COLOR_BLACK);
+                      ui_str(UI_DETECTED_DISKS), COLOR_BLACK);
         gui_draw_text(x + 202, y + 580,
                     "copyright (c) User0140155 2026", COLOR_WHITE);
         gui_draw_text(x + 276, y + 595,
@@ -1424,7 +1587,7 @@ void installer(void)
             if (fs_drive_has_fs(i))
                 gui_draw_text(x + 600, item_y, "[NwOS]", i == sel ? COLOR_WHITE : COLOR_RED);
         }
-        gui_draw_text(x + 20, y + h - 42, "Arrows: select   Enter: confirm   Esc: cancel", COLOR_DARK_GRAY);
+        gui_draw_text(x + 20, y + h - 42, ui_str(UI_KEY_SELECT), COLOR_DARK_GRAY);
         int key = keyboard_getkey();
         if (key == KEY_UP) sel = (sel - 1 + n) % n;
         else if (key == KEY_DOWN) sel = (sel + 1) % n;
@@ -1452,26 +1615,26 @@ void installer(void)
         while (1)
         {
             fb_clear(COLOR_BLUE);
-            gui_draw_window(x, y, w, h, "Existing NwOS installation found");
+            gui_draw_window(x, y, w, h, ui_str(UI_EXISTING_FOUND));
             gui_draw_text(x + 24, y + 55,
-                          "An NwOS filesystem already exists on this disk.", COLOR_BLACK);
+                          ui_str(UI_I_EXISTING_FS), COLOR_BLACK);
             gui_draw_text(x + 202, y + 580,
                           "copyright (c) User0140155 2026", COLOR_WHITE);
             gui_draw_text(x + 276, y + 595, "NwOS", COLOR_WHITE);
             gui_draw_text(x + 36, y + 125,
-                          action == 0 ? "> Update existing NwOS (keep files and settings)" :
-                                        "  Update existing NwOS (keep files and settings)",
+                          action == 0 ? ui_str(UI_I_UPDATE_SEL) :
+                                        ui_str(UI_I_UPDATE_UNSEL),
                           action == 0 ? COLOR_WHITE : COLOR_BLACK);
             gui_draw_text(x + 36, y + 205,
-                          action == 1 ? "> Fresh installation (choose disk usage)" :
-                                        "  Fresh installation (choose disk usage)",
+                          action == 1 ? ui_str(UI_I_FRESH_SEL) :
+                                        ui_str(UI_I_FRESH_UNSEL),
                           action == 1 ? COLOR_RED : COLOR_BLACK);
             gui_draw_text(x + 60, y + 240,
-                          "You will choose free space or whole disk on the next screen.", COLOR_DARK_GRAY);
+                          ui_str(UI_I_NEXT_SCREEN), COLOR_DARK_GRAY);
             gui_draw_text(x + 60, y + 270,
-                          "Whole-disk mode permanently deletes existing files.", COLOR_RED);
+                          ui_str(UI_I_WHOLE_DELETE), COLOR_RED);
             gui_draw_text(x + 24, y + h - 42,
-                          "Up/Down: select   Enter: continue   Esc: cancel", COLOR_DARK_GRAY);
+                          ui_str(UI_KEY_CONTINUE), COLOR_DARK_GRAY);
             int key = keyboard_getkey();
             if (key == KEY_UP || key == KEY_DOWN)
                 action = !action;
@@ -1495,12 +1658,12 @@ void installer(void)
           esp_image_size != NWOS_EFI_IMAGE_BYTES)))
     {
         fb_clear(COLOR_BLUE);
-        gui_draw_window(x, y, w, h, "Installer image is incomplete");
+        gui_draw_window(x, y, w, h, ui_str(UI_I_IMAGE_FAIL));
         gui_draw_text(x + 24, y + 85,
-                      "The ISO is missing a required kernel or EFI image payload.", COLOR_RED);
+                      ui_str(UI_I_IMAGE_L1), COLOR_RED);
         gui_draw_text(x + 24, y + 120,
-                      "Rebuild the ISO with the updated Makefile and boot it again.", COLOR_BLACK);
-        gui_draw_text(x + 24, y + h - 42, "No target-disk sectors were written. Press any key.", COLOR_DARK_GRAY);
+                      ui_str(UI_I_IMAGE_L2), COLOR_BLACK);
+        gui_draw_text(x + 24, y + h - 42, ui_str(UI_I_NO_SECTORS), COLOR_DARK_GRAY);
         (void)keyboard_getkey();
         goto install_cancel;
     }
@@ -1519,12 +1682,12 @@ void installer(void)
         if (!fs_sb_ok)
         {
             fb_clear(COLOR_BLUE);
-            gui_draw_window(x, y, w, h, "Existing NwFS is not readable");
+            gui_draw_window(x, y, w, h, ui_str(UI_I_NWFS_BAD));
             gui_draw_text(x + 24, y + 85,
-                          "The existing system partition failed validation.", COLOR_RED);
+                          ui_str(UI_I_NWFS_BAD_L1), COLOR_RED);
             gui_draw_text(x + 24, y + 120,
-                          "Nothing was formatted or overwritten.", COLOR_BLACK);
-            gui_draw_text(x + 24, y + h - 42, "Press any key to return.", COLOR_DARK_GRAY);
+                          ui_str(UI_I_NWFS_BAD_L2), COLOR_BLACK);
+            gui_draw_text(x + 24, y + h - 42, ui_str(UI_I_PRESS_RETURN), COLOR_DARK_GRAY);
             (void)keyboard_getkey();
             goto install_cancel;
         }
@@ -1538,30 +1701,30 @@ void installer(void)
                 existing_esp_kernel.allocated_sectors)
         {
             fb_clear(COLOR_BLUE);
-            gui_draw_window(x, y, w, h, "Existing EFI partition cannot be updated safely");
+            gui_draw_window(x, y, w, h, ui_str(UI_I_EFI_BAD));
             gui_draw_text(x + 24, y + 85,
-                          "A managed NWOSBOOT FAT16 EFI partition was not found,", COLOR_RED);
+                          ui_str(UI_I_EFI_BAD_L1), COLOR_RED);
             gui_draw_text(x + 24, y + 110,
-                          "or its allocated kernel file is too small for this kernel.", COLOR_RED);
+                          ui_str(UI_I_EFI_BAD_L2), COLOR_RED);
             gui_draw_text(x + 24, y + 150,
-                          "No files were changed. Do not format the existing NwFS.", COLOR_BLACK);
-            gui_draw_text(x + 24, y + h - 42, "Press any key to return.", COLOR_DARK_GRAY);
+                          ui_str(UI_I_EFI_BAD_L3), COLOR_BLACK);
+            gui_draw_text(x + 24, y + h - 42, ui_str(UI_I_PRESS_RETURN), COLOR_DARK_GRAY);
             (void)keyboard_getkey();
             goto install_cancel;
         }
 
         fb_clear(COLOR_BLUE);
-        gui_draw_window(x, y, w, h, "Update existing NwOS");
+        gui_draw_window(x, y, w, h, ui_str(UI_UPDATE_TITLE));
         gui_draw_text(x + 24, y + 65,
-                      "The existing NwFS partition will not be formatted.", COLOR_GREEN);
+                      ui_str(UI_I_UPDATE_L1), COLOR_GREEN);
         gui_draw_text(x + 24, y + 100,
-                      "Only /sys/kernel.elf and EFI /BOOT/KERNEL.ELF will be replaced.", COLOR_BLACK);
+                      ui_str(UI_I_UPDATE_L2), COLOR_BLACK);
         gui_draw_text(x + 24, y + 135,
-                      "Other NwFS files, configs, apps and EFI files will be preserved.", COLOR_GREEN);
+                      ui_str(UI_I_UPDATE_L3), COLOR_GREEN);
         gui_draw_text(x + 24, y + 190,
-                      "The installer will not create another partition.", COLOR_DARK_GRAY);
+                      ui_str(UI_I_UPDATE_L4), COLOR_DARK_GRAY);
         gui_draw_text(x + 24, y + h - 42,
-                      "Enter: continue to typed confirmation   Esc: cancel", COLOR_DARK_GRAY);
+                      ui_str(UI_I_KEY_TYPED), COLOR_DARK_GRAY);
         if (keyboard_getkey() != KEY_ENTER)
             goto install_cancel;
 
@@ -1578,12 +1741,12 @@ void installer(void)
                                             kernel_image, kernel_image_size))
         {
             fb_clear(COLOR_BLUE);
-            gui_draw_window(x, y, w, h, "EFI kernel update failed");
+            gui_draw_window(x, y, w, h, ui_str(UI_I_EFI_UPDATE_FAIL));
             gui_draw_text(x + 24, y + 85,
-                          "The EFI kernel could not be written and verified.", COLOR_RED);
+                          ui_str(UI_I_EFI_UPDATE_FAIL_L1), COLOR_RED);
             gui_draw_text(x + 24, y + 120,
-                          "Other EFI files and the NwFS configuration were not changed.", COLOR_BLACK);
-            gui_draw_text(x + 24, y + h - 42, "Press any key to return.", COLOR_DARK_GRAY);
+                          ui_str(UI_I_EFI_UPDATE_FAIL_L2), COLOR_BLACK);
+            gui_draw_text(x + 24, y + h - 42, ui_str(UI_I_PRESS_RETURN), COLOR_DARK_GRAY);
             (void)keyboard_getkey();
             goto install_cancel;
         }
@@ -1592,12 +1755,12 @@ void installer(void)
                                            kernel_image, kernel_image_size))
         {
             fb_clear(COLOR_BLUE);
-            gui_draw_window(x, y, w, h, "NwFS kernel update failed");
+            gui_draw_window(x, y, w, h, ui_str(UI_I_NWFS_UPDATE_FAIL));
             gui_draw_text(x + 24, y + 85,
-                          "EFI kernel was updated, but /sys/kernel.elf could not be verified.", COLOR_RED);
+                          ui_str(UI_I_NWFS_UPDATE_FAIL_L1), COLOR_RED);
             gui_draw_text(x + 24, y + 120,
-                          "No NwFS config, app or user file was intentionally removed.", COLOR_BLACK);
-            gui_draw_text(x + 24, y + h - 42, "Press any key to return.", COLOR_DARK_GRAY);
+                          ui_str(UI_I_NWFS_UPDATE_FAIL_L2), COLOR_BLACK);
+            gui_draw_text(x + 24, y + h - 42, ui_str(UI_I_PRESS_RETURN), COLOR_DARK_GRAY);
             (void)keyboard_getkey();
             goto install_cancel;
         }
@@ -1605,15 +1768,15 @@ void installer(void)
         if (profile_snapshot_ready)
             installer_profile_discard(&previous_profile);
         fb_clear(COLOR_BLUE);
-        gui_draw_window(x, y, w, h, "NwOS update complete");
+        gui_draw_window(x, y, w, h, ui_str(UI_UPDATE_COMPLETE));
         gui_draw_text(x + 24, y + 65,
-                      "Both kernel copies were updated successfully.", COLOR_GREEN);
+                      ui_str(UI_I_UPDATED_L1), COLOR_GREEN);
         gui_draw_text(x + 24, y + 100,
-                      "NwFS settings, user files, apps and other EFI files were preserved.", COLOR_BLACK);
+                      ui_str(UI_I_UPDATED_L2), COLOR_BLACK);
         gui_draw_text(x + 24, y + 135,
-                      "No partition table or filesystem was reformatted.", COLOR_GREEN);
+                      ui_str(UI_I_UPDATED_L3), COLOR_GREEN);
         gui_draw_text(x + 24, y + h - 42,
-                      "Press any key to return.", COLOR_DARK_GRAY);
+                      ui_str(UI_I_PRESS_RETURN), COLOR_DARK_GRAY);
         (void)keyboard_getkey();
         installer_completed = 1;
         installer_cancelled = 0;
@@ -1625,26 +1788,26 @@ void installer(void)
         while (1)
         {
             fb_clear(COLOR_BLUE);
-            gui_draw_window(x, y, w, h, "Step 2/4 - Choose disk usage");
+            gui_draw_window(x, y, w, h, ui_str(UI_STEP_USAGE));
             gui_draw_text(x + 24, y + 55,
-                          "How much of this physical disk should NwOS use?", COLOR_BLACK);
+                          ui_str(UI_I_USAGE_Q), COLOR_BLACK);
             gui_draw_text(x + 202, y + 580,
                           "copyright (c) User0140155 2026", COLOR_WHITE);
             gui_draw_text(x + 276, y + 595, "NwOS", COLOR_WHITE);
             gui_draw_text(x + 36, y + 125,
-                          choice == 0 ? "> Use only a free part of the disk" :
-                                        "  Use only a free part of the disk",
+                          choice == 0 ? ui_str(UI_I_FREEPART_SEL) :
+                                        ui_str(UI_I_FREEPART_UNSEL),
                           choice == 0 ? COLOR_WHITE : COLOR_BLACK);
             gui_draw_text(x + 60, y + 155,
-                          "Keep other partitions and their files untouched.", COLOR_DARK_GRAY);
+                          ui_str(UI_I_FREEPART_DESC), COLOR_DARK_GRAY);
             gui_draw_text(x + 36, y + 220,
-                          choice == 1 ? "> Use the whole disk (ERASE ALL DATA)" :
-                                        "  Use the whole disk (ERASE ALL DATA)",
+                          choice == 1 ? ui_str(UI_I_WHOLE_SEL) :
+                                        ui_str(UI_I_WHOLE_UNSEL),
                           choice == 1 ? COLOR_RED : COLOR_BLACK);
             gui_draw_text(x + 60, y + 250,
-                          "Deletes the old partition table and all existing volumes.", COLOR_RED);
+                          ui_str(UI_I_WHOLE_DESC), COLOR_RED);
             gui_draw_text(x + 24, y + h - 42,
-                          "Up/Down: select   Enter: continue   Esc: cancel", COLOR_DARK_GRAY);
+                          ui_str(UI_KEY_CONTINUE), COLOR_DARK_GRAY);
             int key = keyboard_getkey();
             if (key == KEY_UP || key == KEY_DOWN)
                 choice = !choice;
@@ -1663,12 +1826,12 @@ void installer(void)
         if (!installer_make_whole_disk_layout(target->sectors, &layout))
         {
             fb_clear(COLOR_BLUE);
-            gui_draw_window(x, y, w, h, "Disk is too small");
+            gui_draw_window(x, y, w, h, ui_str(UI_DISK_TOO_SMALL));
             gui_draw_text(x + 24, y + 90,
-                          "The disk needs room for a 7 MiB EFI partition and at least 2 MiB of NwFS.",
+                          ui_str(UI_I_TOO_SMALL_L1),
                           COLOR_RED);
             gui_draw_text(x + 24, y + h - 42,
-                          "No disk sectors were written. Press any key.", COLOR_DARK_GRAY);
+                          ui_str(UI_I_NO_SECTORS_GENERIC), COLOR_DARK_GRAY);
             (void)keyboard_getkey();
             goto install_cancel;
         }
@@ -1687,26 +1850,26 @@ void installer(void)
                                                      region_sectors, &layout);
         if (scan_status != 1)
         {
-            const char* message = "Disk layout is not safe for automatic modification.";
+            const char* message = ui_str(UI_I_LAYOUT_UNSAFE);
             if (scan_status == -2)
-                message = "GPT is not supported in part-disk mode. Choose whole disk to replace it.";
+                message = ui_str(UI_I_GPT_UNSUPPORTED);
             else if (scan_status == -3)
-                message = "No free MBR primary partition slot is available.";
+                message = ui_str(UI_I_NO_MBR_SLOT);
             else if (scan_status == -4)
-                message = "No free MBR region is large enough for EFI and the minimum NwFS size.";
+                message = ui_str(UI_I_NO_REGION);
             else if (scan_status == -5)
-                message = "Unpartitioned disk contains data; refusing to overwrite it.";
+                message = ui_str(UI_I_UNPART_DATA);
             fb_clear(COLOR_BLUE);
-            gui_draw_window(x, y, w, h, "Cannot safely install on this disk");
+            gui_draw_window(x, y, w, h, ui_str(UI_I_CANNOT_INSTALL));
             gui_draw_text(x + 24, y + 90, message, COLOR_RED);
             gui_draw_text(x + 202, y + 580,
                           "copyright (c) User0140155 2026", COLOR_WHITE);
             gui_draw_text(x + 276, y + 595, "NwOS", COLOR_WHITE);
             gui_draw_text(x + 24, y + 145,
-                          "Create free MBR space or restart and choose whole-disk installation.",
+                          ui_str(UI_I_CREATE_FREE),
                           COLOR_BLACK);
             gui_draw_text(x + 24, y + h - 42,
-                          "No disk sectors were written. Press any key.", COLOR_DARK_GRAY);
+                          ui_str(UI_I_NO_SECTORS_GENERIC), COLOR_DARK_GRAY);
             (void)keyboard_getkey();
             goto install_cancel;
         }
@@ -1714,12 +1877,12 @@ void installer(void)
         if (layout.empty_slot_count < 2)
         {
             fb_clear(COLOR_BLUE);
-            gui_draw_window(x, y, w, h, "Not enough MBR partition slots");
+            gui_draw_window(x, y, w, h, ui_str(UI_NOT_ENOUGH_SLOTS));
             gui_draw_text(x + 24, y + 90,
-                          "NwOS needs two free MBR slots: one for EFI and one for NwFS.", COLOR_RED);
+                          ui_str(UI_I_SLOTS_L1), COLOR_RED);
             gui_draw_text(x + 24, y + 125,
-                          "Choose whole-disk mode to replace the existing partition table.", COLOR_BLACK);
-            gui_draw_text(x + 24, y + h - 42, "Press any key to return.", COLOR_DARK_GRAY);
+                          ui_str(UI_I_SLOTS_L2), COLOR_BLACK);
+            gui_draw_text(x + 24, y + h - 42, ui_str(UI_I_PRESS_RETURN), COLOR_DARK_GRAY);
             (void)keyboard_getkey();
             goto install_cancel;
         }
@@ -1728,26 +1891,26 @@ void installer(void)
         while (1)
         {
             fb_clear(COLOR_BLUE);
-            gui_draw_window(x, y, w, h, "Step 3/4 - Select free region");
+            gui_draw_window(x, y, w, h, ui_str(UI_STEP_REGION));
             gui_draw_text(x + 20, y + 55,
-                          "Choose where NwOS will be installed:", COLOR_BLACK);
+                          ui_str(UI_I_REGION_CHOOSE), COLOR_BLACK);
             gui_draw_text(x + 202, y + 580,
                           "copyright (c) User0140155 2026", COLOR_WHITE);
             gui_draw_text(x + 276, y + 595, "NwOS", COLOR_WHITE);
             gui_draw_text(x + 36, y + 125,
-                          install_method == 0 ? "> Automatic - largest free region" :
-                                                "  Automatic - largest free region",
+                          install_method == 0 ? ui_str(UI_I_AUTO_SEL) :
+                                                ui_str(UI_I_AUTO_UNSEL),
                           install_method == 0 ? COLOR_WHITE : COLOR_BLACK);
             gui_draw_text(x + 36, y + 185,
-                          install_method == 1 ? "> Manual - choose a free region" :
-                                                "  Manual - choose a free region",
+                          install_method == 1 ? ui_str(UI_I_MANUAL_SEL) :
+                                                ui_str(UI_I_MANUAL_UNSEL),
                           install_method == 1 ? COLOR_WHITE : COLOR_BLACK);
             gui_draw_text(x + 36, y + 250,
-                          "Existing partitions and their files will not be changed.", COLOR_GREEN);
+                          ui_str(UI_I_REGION_PRESERVE), COLOR_GREEN);
             gui_draw_text(x + 36, y + 280,
-                          "You can choose a smaller NwFS size in the next step.", COLOR_DARK_GRAY);
+                          ui_str(UI_I_REGION_SMALLER), COLOR_DARK_GRAY);
             gui_draw_text(x + 20, y + h - 42,
-                          "Up/Down: select   Enter: continue   Esc: cancel", COLOR_DARK_GRAY);
+                          ui_str(UI_KEY_CONTINUE), COLOR_DARK_GRAY);
             int key = keyboard_getkey();
             if (key == KEY_UP || key == KEY_DOWN) install_method = !install_method;
             else if (key == KEY_ENTER) break;
@@ -1775,12 +1938,12 @@ void installer(void)
         if (!installer_verify_blank_region(sel, selected_start, region_sectors))
         {
             fb_clear(COLOR_BLUE);
-            gui_draw_window(x, y, w, h, "Selected free region contains data");
+            gui_draw_window(x, y, w, h, ui_str(UI_REGION_HAS_DATA));
             gui_draw_text(x + 24, y + 90,
-                          "The selected EFI/NwFS area is not blank.", COLOR_RED);
+                          ui_str(UI_I_REGION_NOTBLANK), COLOR_RED);
             gui_draw_text(x + 24, y + 125,
-                          "No target sectors were written. Choose another region.", COLOR_BLACK);
-            gui_draw_text(x + 24, y + h - 42, "Press any key to return.", COLOR_DARK_GRAY);
+                          ui_str(UI_I_REGION_OTHER), COLOR_BLACK);
+            gui_draw_text(x + 24, y + h - 42, ui_str(UI_I_PRESS_RETURN), COLOR_DARK_GRAY);
             (void)keyboard_getkey();
             goto install_cancel;
         }
@@ -1789,27 +1952,27 @@ void installer(void)
     if (layout.blank_mbr && !use_whole_disk)
     {
         if (!installer_read_typed_word(
-                "Blank disk confirmation",
-                "No partition table was found. Type BLANK to continue:",
+                ui_str(UI_I_BLANK_TITLE),
+                ui_str(UI_I_BLANK_PROMPT),
                 "BLANK"))
             goto install_cancel;
     }
 
     fb_clear(COLOR_BLUE);
-    gui_draw_window(x, y, w, h, "Step 4/4 - Review installation");
-    gui_draw_text(x + 24, y + 55, "Target disk:", COLOR_DARK_GRAY);
+    gui_draw_window(x, y, w, h, ui_str(UI_STEP_REVIEW));
+    gui_draw_text(x + 24, y + 55, ui_str(UI_REVIEW_TARGET), COLOR_DARK_GRAY);
     gui_draw_text(x + 202, y + 580,
                   "copyright (c) User0140155 2026", COLOR_WHITE);
     gui_draw_text(x + 276, y + 595,
                   "NwOS", COLOR_WHITE);
     gui_draw_text(x + 170, y + 55, target->model, COLOR_BLACK);
-    gui_draw_text(x + 24, y + 100, "EFI partition start LBA:", COLOR_DARK_GRAY);
+    gui_draw_text(x + 24, y + 100, ui_str(UI_REVIEW_EFI_START), COLOR_DARK_GRAY);
     {
         char number[24];
         installer_u64_to_text(selected_start, number, sizeof(number));
         gui_draw_text(x + 280, y + 100, number, COLOR_BLACK);
     }
-    gui_draw_text(x + 24, y + 135, "EFI partition size:", COLOR_DARK_GRAY);
+    gui_draw_text(x + 24, y + 135, ui_str(UI_REVIEW_EFI_SIZE), COLOR_DARK_GRAY);
     {
         char size_buf[32];
         format_size_buf((unsigned long long)NWOS_EFI_PARTITION_SECTORS * 512ULL,
@@ -1818,7 +1981,7 @@ void installer(void)
     }
     if (!update_existing)
     {
-        gui_draw_text(x + 24, y + 175, "NwOS partition start LBA:", COLOR_DARK_GRAY);
+        gui_draw_text(x + 24, y + 175, ui_str(UI_REVIEW_NWFS_START), COLOR_DARK_GRAY);
         {
             char number[24];
             installer_u64_to_text((unsigned long long)selected_start +
@@ -1826,7 +1989,7 @@ void installer(void)
                                   number, sizeof(number));
             gui_draw_text(x + 280, y + 175, number, COLOR_BLACK);
         }
-        gui_draw_text(x + 24, y + 210, "NwFS size:", COLOR_DARK_GRAY);
+        gui_draw_text(x + 24, y + 210, ui_str(UI_REVIEW_NWFS_SIZE), COLOR_DARK_GRAY);
         {
             char size_buf[32];
             format_size_buf((unsigned long long)required_sectors * 512ULL,
@@ -1837,14 +2000,14 @@ void installer(void)
     else
     {
         gui_draw_text(x + 24, y + 175,
-                      "Existing NwFS will be preserved; only kernel.elf is replaced.", COLOR_GREEN);
+                      ui_str(UI_I_REVIEW_UPDATE), COLOR_GREEN);
     }
     gui_draw_text(x + 24, y + 255,
-                  use_whole_disk ? "WARNING: ALL existing partitions and files on this disk will be lost." :
-                                   "Other partitions, files and configuration will remain untouched.",
+                  use_whole_disk ? ui_str(UI_I_REVIEW_WARN) :
+                                   ui_str(UI_I_REVIEW_SAFE),
                   use_whole_disk ? COLOR_RED : COLOR_GREEN);
     gui_draw_text(x + 24, y + h - 42,
-                  "Enter: continue to typed confirmation   Esc: cancel", COLOR_DARK_GRAY);
+                  ui_str(UI_I_KEY_TYPED), COLOR_DARK_GRAY);
     {
         int key = keyboard_getkey();
         if (key != KEY_ENTER)
@@ -1854,8 +2017,8 @@ void installer(void)
     if (use_whole_disk)
     {
         if (!installer_read_typed_word(
-                "Whole-disk erase confirmation",
-                "This permanently replaces the partition table. Type ERASE to continue:",
+                ui_str(UI_I_ERASE_TITLE),
+                ui_str(UI_I_ERASE_PROMPT),
                 "ERASE"))
             goto install_cancel;
     }
@@ -1896,16 +2059,16 @@ void installer(void)
     }
 
     fb_clear(COLOR_BLUE);
-    gui_draw_window(x, y, w, h, "Installing " OS_NAME);
-    gui_draw_text(x + 20, y + 50, "Writing the standalone EFI boot partition...", COLOR_BLACK);
+    gui_draw_window(x, y, w, h, ui_str(UI_INSTALLING));
+    gui_draw_text(x + 20, y + 50, ui_str(UI_WRITE_EFI), COLOR_BLACK);
     gui_draw_text(x + 202, y + 580,
                   "copyright (c) User0140155 2026", COLOR_WHITE);
     gui_draw_text(x + 276, y + 595,
                   "NwOS", COLOR_WHITE);
     gui_draw_text(x + 20, y + 80,
-                  update_existing ? "Existing NwFS data and settings are preserved." :
-                  (use_whole_disk ? "Replacing the disk layout and using its remaining capacity." :
-                                    "Creating NwFS in the selected free region."), COLOR_GREEN);
+                  update_existing ? ui_str(UI_I_INSTALL_PRESERVE) :
+                  (use_whole_disk ? ui_str(UI_I_INSTALL_REPLACE) :
+                                    ui_str(UI_I_INSTALL_FREE)), COLOR_GREEN);
     gui_rect(x + 20, y + 120, w - 40, 20, COLOR_DARK_GRAY);
     for (int i = 0; i <= w - 40; i += 5)
         gui_rect(x + 20, y + 120, i, 20, COLOR_GREEN);
@@ -1914,11 +2077,11 @@ void installer(void)
         !installer_clear_whole_disk_metadata(sel, target->sectors))
     {
         fb_clear(COLOR_BLUE);
-        gui_draw_window(x, y, w, h, "Disk metadata cleanup failed");
+        gui_draw_window(x, y, w, h, ui_str(UI_I_METADATA_FAIL));
         gui_draw_text(x + 24, y + 90,
-                      "Could not clear old GPT metadata. Installation stopped.", COLOR_RED);
+                      ui_str(UI_I_METADATA_FAIL_L1), COLOR_RED);
         gui_draw_text(x + 24, y + h - 42,
-                      "Press any key to return.", COLOR_DARK_GRAY);
+                      ui_str(UI_I_PRESS_RETURN), COLOR_DARK_GRAY);
         (void)keyboard_getkey();
         goto install_cancel;
     }
@@ -1927,12 +2090,12 @@ void installer(void)
                                     esp_image, esp_image_size) != 0)
     {
         fb_clear(COLOR_BLUE);
-        gui_draw_window(x, y, w, h, "EFI image write failed");
+        gui_draw_window(x, y, w, h, ui_str(UI_I_EFI_WRITE_FAIL));
         gui_draw_text(x + 24, y + 90,
-                      "The EFI image could not be written and verified.", COLOR_RED);
+                      ui_str(UI_I_EFI_WRITE_FAIL_L1), COLOR_RED);
         gui_draw_text(x + 24, y + 125,
-                      "The NwFS partition was not formatted.", COLOR_BLACK);
-        gui_draw_text(x + 24, y + h - 42, "Press any key to return.", COLOR_DARK_GRAY);
+                      ui_str(UI_I_EFI_WRITE_FAIL_L2), COLOR_BLACK);
+        gui_draw_text(x + 24, y + h - 42, ui_str(UI_I_PRESS_RETURN), COLOR_DARK_GRAY);
         (void)keyboard_getkey();
         goto install_cancel;
     }
@@ -1946,12 +2109,12 @@ void installer(void)
                                      bios_install ? bios_area : 0) != 0)
     {
         fb_clear(COLOR_BLUE);
-        gui_draw_window(x, y, w, h, "Partition table write failed");
+        gui_draw_window(x, y, w, h, ui_str(UI_I_MBR_FAIL));
         gui_draw_text(x + 24, y + 90,
-                      "Could not register the EFI/NwOS partition(s).", COLOR_RED);
+                      ui_str(UI_I_MBR_FAIL_L1), COLOR_RED);
         gui_draw_text(x + 24, y + 125,
-                      "The old partition entries were not intentionally removed.", COLOR_BLACK);
-        gui_draw_text(x + 24, y + h - 42, "Press any key to return.", COLOR_DARK_GRAY);
+                      ui_str(UI_I_MBR_FAIL_L2), COLOR_BLACK);
+        gui_draw_text(x + 24, y + h - 42, ui_str(UI_I_PRESS_RETURN), COLOR_DARK_GRAY);
         (void)keyboard_getkey();
         goto install_cancel;
     }
@@ -1962,12 +2125,12 @@ void installer(void)
             !fs_drive_has_fs_at(sel, fs_start))
         {
             fb_clear(COLOR_BLUE);
-            gui_draw_window(x, y, w, h, "Filesystem verification failed");
+            gui_draw_window(x, y, w, h, ui_str(UI_I_FS_FAIL));
             gui_draw_text(x + 24, y + 80,
-                          "The new NwFS partition could not be initialized.", COLOR_RED);
+                          ui_str(UI_I_FS_FAIL_L1), COLOR_RED);
             gui_draw_text(x + 24, y + 115,
-                          "The EFI boot partition was created, but NwOS is not installed.", COLOR_BLACK);
-            gui_draw_text(x + 24, y + h - 42, "Press any key to return.", COLOR_DARK_GRAY);
+                          ui_str(UI_I_FS_FAIL_L2), COLOR_BLACK);
+            gui_draw_text(x + 24, y + h - 42, ui_str(UI_I_PRESS_RETURN), COLOR_DARK_GRAY);
             (void)keyboard_getkey();
             goto install_cancel;
         }
@@ -1977,25 +2140,33 @@ void installer(void)
                                        kernel_image, kernel_image_size))
     {
         fb_clear(COLOR_BLUE);
-        gui_draw_window(x, y, w, h, "Kernel installation failed");
+        gui_draw_window(x, y, w, h, ui_str(UI_I_KERNEL_FAIL));
         gui_draw_text(x + 24, y + 80,
-                      "Could not save and verify /sys/kernel.elf on NwFS.", COLOR_RED);
+                      ui_str(UI_I_KERNEL_FAIL_L1), COLOR_RED);
         gui_draw_text(x + 24, y + 115,
-                      "Other existing NwFS files were not deliberately changed.", COLOR_BLACK);
-        gui_draw_text(x + 24, y + h - 42, "Press any key to return.", COLOR_DARK_GRAY);
+                      ui_str(UI_I_KERNEL_FAIL_L2), COLOR_BLACK);
+        gui_draw_text(x + 24, y + h - 42, ui_str(UI_I_PRESS_RETURN), COLOR_DARK_GRAY);
         (void)keyboard_getkey();
         goto install_cancel;
+    }
+    /* also place kernel copy under /sys/kernel/ as requested */
+    {
+        fs_ram_mode = 0;
+        fs_set_drive(sel);
+        fs_part_lba = fs_start;
+        fs_load();
+        if (fs_sb_ok) { fs_quiet = 1; (void)fs_write_binary_path("/sys/kernel/kernel.elf", kernel_image, kernel_image_size); fs_quiet = 0; fs_save_directory(); }
     }
 
     if (!update_existing && !installer_verify_saved_account())
     {
         fb_clear(COLOR_BLUE);
-        gui_draw_window(x, y, w, h, "Installation verification failed");
+        gui_draw_window(x, y, w, h, ui_str(UI_I_VERIFY_FAIL));
         gui_draw_text(x + 24, y + 80,
-                      "The account settings could not be read back from disk.", COLOR_RED);
+                      ui_str(UI_I_VERIFY_FAIL_L1), COLOR_RED);
         gui_draw_text(x + 24, y + 115,
-                      "Do not assume the password was saved correctly.", COLOR_BLACK);
-        gui_draw_text(x + 24, y + h - 42, "Press any key to return without rebooting.", COLOR_DARK_GRAY);
+                      ui_str(UI_I_VERIFY_FAIL_L2), COLOR_BLACK);
+        gui_draw_text(x + 24, y + h - 42, ui_str(UI_I_VERIFY_FAIL_KEY), COLOR_DARK_GRAY);
         (void)keyboard_getkey();
         goto install_cancel;
     }
@@ -2004,27 +2175,27 @@ void installer(void)
         installer_profile_discard(&previous_profile);
 
     fb_clear(COLOR_BLUE);
-    gui_draw_window(x, y, w, h, update_existing ? "NwOS update complete" : "Installation complete");
+    gui_draw_window(x, y, w, h, update_existing ? ui_str(UI_UPDATE_COMPLETE) : ui_str(UI_INSTALL_COMPLETE));
     gui_draw_text(x + 202, y + 580,
                   "copyright (c) User0140155 2026", COLOR_WHITE);
     gui_draw_text(x + 276, y + 595,
                   "NwOS", COLOR_WHITE);
     gui_draw_text(x + 20, y + 50,
-                  update_existing ? "NwOS boot files were updated successfully." :
-                                    OS_NAME " was installed successfully.", COLOR_GREEN);
+                  update_existing ? ui_str(UI_I_DONE_UPDATE) :
+                                    ui_str(UI_I_DONE_INSTALL), COLOR_GREEN);
     gui_draw_text(x + 20, y + 80,
-                  "Kernel saved as /sys/kernel.elf on the NwFS partition.", COLOR_BLACK);
+                  ui_str(UI_KERNEL_SAVED), COLOR_BLACK);
     gui_draw_text(x + 20, y + 110,
-                  update_existing ? "Existing configs, apps and user files were preserved." :
-                  (use_whole_disk ? "The NwFS partition uses the rest of the physical disk." :
-                                    "A separate FAT EFI boot partition was created."), COLOR_BLACK);
+                  update_existing ? ui_str(UI_I_DONE_PRESERVED) :
+                  (use_whole_disk ? ui_str(UI_I_DONE_WHOLE) :
+                                    ui_str(UI_I_DONE_FREE)), COLOR_BLACK);
     gui_draw_text(x + 20, y + 140,
-                  bios_install ? "Boot support: Legacy BIOS + UEFI." :
-                                 "Boot support: UEFI (enable EFI in VirtualBox settings).",
+                  bios_install ? ui_str(UI_I_BOOT_BIOS) :
+                                 ui_str(UI_I_BOOT_UEFI),
                   bios_install ? COLOR_GREEN : COLOR_DARK_GRAY);
     gui_draw_text(x + 20, y + 170,
-                  "Remove the ISO and boot from the virtual hard disk.", COLOR_DARK_GRAY);
-    gui_draw_text(x + 20, y + h - 42, "Press any key to return to the boot menu.", COLOR_DARK_GRAY);
+                  ui_str(UI_REMOVE_ISO), COLOR_DARK_GRAY);
+    gui_draw_text(x + 20, y + h - 42, ui_str(UI_I_DONE_KEY), COLOR_DARK_GRAY);
     (void)keyboard_getkey();
     installer_completed = 1;
     installer_cancelled = 0;

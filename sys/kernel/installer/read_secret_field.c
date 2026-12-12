@@ -29,15 +29,13 @@ int installer_read_secret_field(const char* title,
 
         fb_clear(COLOR_BLUE);
         gui_draw_window(x, y, w, h, title);
-        gui_draw_text(x + 24, y + 55,
-                      "Password characters are never displayed.", COLOR_BLACK);
+        gui_draw_text(x + 24, y + 55, ui_str(UI_SETUP_SECRET_NOTE), COLOR_BLACK);
         gui_draw_text(x + 24, y + 125, prompt, COLOR_BLACK);
         gui_rect(x + 20, y + 155, w - 40, 42, COLOR_WHITE);
         gui_draw_text(x + 32, y + 168, mask, COLOR_BLACK);
         if (hint && hint[0] != '\0')
             gui_draw_text(x + 24, y + 225, hint, COLOR_DARK_GRAY);
-        gui_draw_text(x + 24, y + h - 42,
-                      "Type to enter   Backspace: delete   Enter: continue   Esc: cancel",
+        gui_draw_text(x + 24, y + h - 42, ui_str(UI_SETUP_FIELD_HINT),
                       COLOR_DARK_GRAY);
 
         int key = keyboard_getkey();
@@ -75,9 +73,9 @@ void installer_setup_error(const char* message)
     int y = ((int)fb_get_height() - h) / 2;
 
     fb_clear(COLOR_BLUE);
-    gui_draw_window(x, y, w, h, "Account setup - Invalid value");
+    gui_draw_window(x, y, w, h, ui_str(UI_SETUP_ERROR_TITLE));
     gui_draw_text(x + 24, y + 90, message, COLOR_RED);
-    gui_draw_text(x + 24, y + h - 42, "Press any key to try again.", COLOR_DARK_GRAY);
+    gui_draw_text(x + 24, y + h - 42, ui_str(UI_SETUP_ERROR_RETRY), COLOR_DARK_GRAY);
     (void)keyboard_getkey();
 }
 
@@ -91,16 +89,12 @@ int installer_choose_login_requirement(void)
     while (1)
     {
         fb_clear(COLOR_BLUE);
-        gui_draw_window(x, y, w, h, "Account setup - Startup login");
-        gui_draw_text(x + 24, y + 75,
-                      "Require the account password every time NwOS starts?",
+        gui_draw_window(x, y, w, h, ui_str(UI_SETUP_LOGIN_TITLE));
+        gui_draw_text(x + 24, y + 75, ui_str(UI_SETUP_LOGIN_QUESTION),
                       COLOR_BLACK);
-        gui_draw_text(x + 40, y + 145,
-                      "Y  Require login (recommended)", COLOR_GREEN);
-        gui_draw_text(x + 40, y + 185,
-                      "N  Boot directly to the shell", COLOR_BLACK);
-        gui_draw_text(x + 24, y + h - 42,
-                      "Press Y or N   Esc: cancel installation",
+        gui_draw_text(x + 40, y + 145, ui_str(UI_SETUP_LOGIN_YES), COLOR_GREEN);
+        gui_draw_text(x + 40, y + 185, ui_str(UI_SETUP_LOGIN_NO), COLOR_BLACK);
+        gui_draw_text(x + 24, y + h - 42, ui_str(UI_SETUP_LOGIN_KEY),
                       COLOR_DARK_GRAY);
 
         int key = keyboard_getkey();

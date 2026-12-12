@@ -259,6 +259,12 @@ static Token read_identifier(Lexer* lexer)
     else if (strcmp(token.text, "str") == 0)
         token.type = TOKEN_STRING_TYPE;
 
+    else if (strcmp(token.text, "3A") == 0)
+        token.type = TOKEN_3A;
+
+    else if (strcmp(token.text, "etc") == 0)
+        token.type = TOKEN_ETC;
+
     else if (strcmp(token.text, "nw") == 0)
         token.type = TOKEN_NAMESPACE;
 
@@ -585,6 +591,7 @@ const char* token_type_name(TokenType type)
         case TOKEN_LBRACKET:       return "LBRACKET";
         case TOKEN_RBRACKET:       return "RBRACKET";
         case TOKEN_COMMA:          return "COMMA";
+        case TOKEN_ARROW:          return "ARROW";
         case TOKEN_DOT:            return "DOT";
         case TOKEN_SEMICOLON:      return "SEMICOLON";
         case TOKEN_TIME:           return "TIME";
@@ -721,6 +728,23 @@ static Token lexer_next_impl(Lexer* lexer)
             );
 
             token_add_char(&token, '2');
+            advance(lexer);
+
+            token_add_char(&token, 'A');
+            advance(lexer);
+
+            return token;
+        }
+
+        if (c == '3' && peek_char(lexer) == 'A')
+        {
+            Token token = make_token(
+                TOKEN_3A,
+                line,
+                column
+            );
+
+            token_add_char(&token, '3');
             advance(lexer);
 
             token_add_char(&token, 'A');

@@ -1,0 +1,30 @@
+#include <nwc.h>
+
+/* Rotating 3D cube and pyramid using NwC 3D builtins. */
+1A main() {
+    1A rx = 0;
+    1A ry = 0;
+    1A key = 0;
+
+    while (key != ESC) {
+        nw::clear();
+        nw::text(24, 20, 0x00FFFFFF, "NwC 3D demo - cube3d() / pyramid3d() / line3d()");
+        nw::text(24, 40, 0x00B7E3FF, "Arrows = rotate, ESC = exit");
+
+        nw::cube3d(640, 360, 220, rx, ry, 420, 0x00FF50);
+        nw::pyramid3d(250, 360, 150, -rx / 2, ry, 420, 0xFFA020);
+        nw::line3d(-200, -120, 0, 200, 120, 0, 960, 500, 300, 0x00FFFF);
+
+        nw::flush();
+        key = nw::pollkey();
+        if (key == LEFT)  rx = rx - 4;
+        if (key == RIGHT) rx = rx + 4;
+        if (key == UP)    ry = ry - 4;
+        if (key == DOWN)  ry = ry + 4;
+
+        rx = rx + 1;
+        ry = ry + 2;
+        sleep(30);
+    }
+    return 0;
+}

@@ -9,7 +9,7 @@ fi
 qemu-system-x86_64 \
     -boot d \
     -cdrom NwOS.iso\
-    -m 1500M \
+    -m 192M \
     -nic user,model=e1000 \
     -audiodev sdl,id=snd0 \
     -device intel-hda \

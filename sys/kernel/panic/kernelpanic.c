@@ -9,7 +9,7 @@ void reboot(void);
 #include "../fb.h" 
 
 extern void print_int(int number);
-extern void putchar_os(char c);
+extern void putchar_os(uint32_t c);
 
 #define COLOR_YELLOW     14
 #define COLOR_WHITE      15
@@ -214,8 +214,7 @@ static void panic_fatal(const char* message, unsigned int code, const char* file
     panic_puts("        Contact: TikTok (@csplayer421)\n");
     panic_puts("        Issues:  https://github.com/User0140155/NwOS/\n\n");
 
-    panic_puts("        * Press Ctrl+Alt+Del in QEMU to restart. *\n");
-    panic_puts("        * Press the power button or R to restart on real hardware. *\n");
+    panic_puts("        * Press the power button or R to restart on real hardware, or just R on vbox/qemu. *\n");
 
     for (;;)
     {

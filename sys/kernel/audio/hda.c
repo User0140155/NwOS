@@ -168,10 +168,6 @@ static void cache_flush(const void* p, uint32_t n)
 #endif
 }
 
-/* ------------------------------------------------------------------ */
-/* Codec commands                                                      */
-/* ------------------------------------------------------------------ */
-
 static int codec_cmd(uint32_t cmd, uint32_t* response)
 {
     unsigned next = (g_corb_wp + 1) % g_corb_entries;
@@ -244,10 +240,6 @@ static void set_verb16(unsigned nid, unsigned verb, unsigned payload)
 {
     codec_cmd(verb4(nid, verb, payload), 0);
 }
-
-/* ------------------------------------------------------------------ */
-/* Widget graph                                                        */
-/* ------------------------------------------------------------------ */
 
 #define W_OUTPUT   0
 #define W_MIXER    2
@@ -335,8 +327,6 @@ static void unmute_widget(unsigned nid, unsigned caps, unsigned in_index,
     }
 }
 
-/* Depth-first search from a widget towards an audio output converter.
- * On success the connection selectors along the path are programmed. */
 static int route_to_dac(unsigned nid, unsigned afg, int depth, unsigned* dac)
 {
     uint32_t caps = get_param(nid, 0x09);
@@ -451,10 +441,6 @@ static int setup_codec(unsigned codec)
 
     return routed;
 }
-
-/* ------------------------------------------------------------------ */
-/* Controller                                                          */
-/* ------------------------------------------------------------------ */
 
 static int controller_reset(void)
 {
@@ -794,10 +780,6 @@ int hda_play_wav(const uint8_t* wav, uint32_t size)
     g_playing = 1;
     return 1;
 }
-
-/* ------------------------------------------------------------------ */
-/* WAV                                                                 */
-/* ------------------------------------------------------------------ */
 
 static uint32_t le16(const uint8_t* p)
 {

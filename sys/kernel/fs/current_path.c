@@ -5,8 +5,9 @@ const char* fs_current_path(void)
 {
     char stack[MAX_FILES][MAX_FILENAME];
     int depth = 0;
+    int stop = fs_view_root;
     int cur   = current_dir;
-    while (cur != 0 && depth < MAX_FILES)
+    while (cur != stop && cur != 0 && depth < MAX_FILES)
     {
         strcpy(stack[depth], directory[cur].name);
         depth++;
@@ -28,6 +29,8 @@ const char* fs_current_path(void)
 void fs_enter_user_home(void)
 {
     char home[80];
+
+    fs_view_reset();
 
     if (!fs_build_home_path(home, sizeof(home)))
     {

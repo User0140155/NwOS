@@ -53,9 +53,7 @@ static void installer_setup_draw(const char* title, const char* prompt,
 
     fb_clear(COLOR_BLUE);
     gui_draw_window(x, y, w, h, title);
-    gui_draw_text(x + 24, y + 55,
-                  "Configure the account used by the installed system.",
-                  COLOR_BLACK);
+    gui_draw_text(x + 24, y + 55, ui_str(UI_SETUP_CONFIGURE), COLOR_BLACK);
     gui_draw_text(x + 24, y + 125, prompt, COLOR_BLACK);
     gui_rect(x + 20, y + 155, w - 40, 42, COLOR_WHITE);
     gui_draw_text(x + 32, y + 168, value, COLOR_BLACK);
@@ -63,8 +61,7 @@ static void installer_setup_draw(const char* title, const char* prompt,
     if (hint && hint[0] != '\0')
         gui_draw_text(x + 24, y + 225, hint, COLOR_DARK_GRAY);
 
-    gui_draw_text(x + 24, y + h - 42,
-                  "Type to enter   Backspace: delete   Enter: continue   Esc: cancel",
+    gui_draw_text(x + 24, y + h - 42, ui_str(UI_SETUP_FIELD_HINT),
                   COLOR_DARK_GRAY);
 }
 

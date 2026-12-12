@@ -1,18 +1,17 @@
 #define NWOS_INCLUDE_ROOTFS_DATA_H
 #include "nwos_internal.h"
 
-void fs_format_disk(int drive_idx) {
+static int fs_format_layout_only(int drive_idx)
+{
     fs_set_drive(drive_idx);
-    fs_quiet = 1;
 
     unsigned int seq = fs_max_seq() + 1;
     unsigned int total = fs_total_sectors_here();
 
     if (fs_format_layout(total) != 0)
     {
-        fs_quiet = 0;
         print_error("Cannot format: the volume is too small.\n");
-        return;
+        return -1;
     }
 
     for (int i = 0; i < fs_dir_cap; i++)
@@ -26,12 +25,62 @@ void fs_format_disk(int drive_idx) {
     directory[0].first = 0;
 
     current_dir = 0;
-
     fs_mark_formatted(seq);
+    return 0;
+}
+
+void fs_format_disk_empty(void)
+{
+    fs_quiet = 1;
+    if (fs_format_layout_only(fs_current_drive) != 0)
+    {
+        fs_quiet = 0;
+        return;
+    }
+    /* minimal dirs for scratch mode */
+    fs_mkdir("sys");
+    fs_mkdir("home");
+    fs_mkdir("bin");
+    /* convenience dirs matching requested layout */
+    {
+        uint16_t saved = current_dir;
+        int sysd = fs_resolve_dir_path("/sys");
+        if (sysd >= 0) {
+            current_dir = (uint16_t)sysd;
+            fs_mkdir("kernel");
+            fs_mkdir("rootfs");
+            current_dir = saved;
+        }
+    }
+    fs_mkdir("etc");
+    fs_mkdir("tmp");
+    fs_save_directory();
+    fs_quiet = 0;
+    current_dir = 0;
+}
+
+void fs_format_disk(int drive_idx) {
+    fs_quiet = 1;
+
+    if (fs_format_layout_only(drive_idx) != 0)
+    {
+        fs_quiet = 0;
+        return;
+    }
 
     fs_mkdir("sys");
     fs_mkdir("home");
     fs_mkdir("bin");
+    {
+        uint16_t saved = current_dir;
+        int sysd = fs_resolve_dir_path("/sys");
+        if (sysd >= 0) {
+            current_dir = (uint16_t)sysd;
+            fs_mkdir("kernel");
+            fs_mkdir("rootfs");
+            current_dir = saved;
+        }
+    }
 
     for (int i = 0; i < ROOTFS_FILE_COUNT; i++)
     {
@@ -91,6 +140,13 @@ void fs_format_disk(int drive_idx) {
     }
 
     current_dir = 0;
+
+    /* ensure /home/pkg exists for package manager */
+    {
+        uint16_t saved = current_dir;
+        int homed = fs_resolve_dir_path("/home");
+        if (homed >= 0) { current_dir = (uint16_t)homed; fs_mkdir("pkg"); current_dir = saved; }
+    }
 
     fs_save_directory();
 

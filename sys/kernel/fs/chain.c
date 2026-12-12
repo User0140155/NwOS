@@ -1,17 +1,5 @@
 #include "nwos_internal.h"
 
-/*
- * NwFS v3: cluster chains.
- *
- *   LBA 199            superblock (magic, version, geometry, directory chain)
- *   LBA 200 ..         FAT: one 32-bit entry per cluster (0 = free,
- *                      0xFFFFFFFF = end of chain, otherwise next cluster)
- *   after the FAT      data clusters (cluster numbers start at 1)
- *
- * File data and the directory itself are stored as cluster chains, so the
- * number of files and the size of a file are limited only by free space.
- */
-
 fs_sb_t fs_sb;
 int fs_sb_ok = 0;
 int fs_sb_committed = 0;
@@ -351,10 +339,6 @@ int fs_chain_write(unsigned int* first, const unsigned char* data,
     return 0;
 }
 
-/* ---------------------------------------------------------------------- */
-/* Superblock                                                             */
-/* ---------------------------------------------------------------------- */
-
 static unsigned int rd32(const unsigned char* p, int off)
 {
     return *(const unsigned int*)(p + off);
@@ -434,7 +418,6 @@ void fs_sb_save(void)
     fs_write_lba(FS_MAGIC_LBA, sector);
 }
 
-/* Size of the volume that starts at fs_part_lba. */
 unsigned int fs_total_sectors_here(void)
 {
     if (fs_ram_mode)
@@ -519,10 +502,6 @@ int fs_format_layout(unsigned int total)
     return 0;
 }
 
-/* ---------------------------------------------------------------------- */
-/* Memory for growing structures (page allocator, with graceful failure)  */
-/* ---------------------------------------------------------------------- */
-
 void* fs_mem_alloc(unsigned long size)
 {
     uint64_t phys;
@@ -540,10 +519,6 @@ void fs_mem_free(void* ptr, unsigned long size)
 
     pmm_free_pages((uintptr_t)ptr, (size_t)((size + 4095) / 4096));
 }
-
-/* ---------------------------------------------------------------------- */
-/* Directory table                                                        */
-/* ---------------------------------------------------------------------- */
 
 #define FS_DIR_BOOT_ENTRIES 256
 
@@ -617,10 +592,6 @@ void fs_entry_clear(int index)
     fs_entry_clear_at(&directory[index]);
 }
 
-/* ---------------------------------------------------------------------- */
-/* File data                                                              */
-/* ---------------------------------------------------------------------- */
-
 int fs_file_write(int index, const unsigned char* data, unsigned int size)
 {
     unsigned int first;
@@ -636,6 +607,198 @@ int fs_file_write(int index, const unsigned char* data, unsigned int size)
     directory[index].first = first;
     directory[index].size = size;
     return 1;
+}
+
+int fs_chain_resize(unsigned int* first, unsigned int size)
+{
+    unsigned int csz = fs_sb.csec * 512u;
+    unsigned int need = (size == 0) ? 0 :
+        (unsigned int)(((unsigned long long)size + csz - 1) / csz);
+    unsigned int cur = *first;
+    unsigned int prev = 0;
+    unsigned int have = 0;
+    unsigned int new_head = 0;
+    unsigned int old_last = 0;
+    unsigned int new_first = *first;
+    unsigned int guard = 0;
+
+    if (!cluster_ok(cur))
+    {
+        cur = 0;
+        new_first = 0;
+    }
+
+    while (have < need)
+    {
+        if (cur != 0 && guard++ <= fs_sb.clusters)
+        {
+            prev = cur;
+            cur = fs_fat_get(prev);
+
+            if (!cluster_ok(cur))
+                cur = 0;
+
+            old_last = prev;
+            have++;
+        }
+        else
+        {
+            unsigned int nc = fs_alloc_cluster();
+
+            if (nc == 0)
+            {
+                if (new_head != 0)
+                {
+                    if (old_last != 0)
+                        fat_set(old_last, FS_FAT_EOC);
+
+                    fs_free_chain(new_head);
+                }
+
+                return -1;
+            }
+
+            if (new_head == 0)
+            {
+                new_head = nc;
+                if (prev == 0)
+                    new_first = nc;
+            }
+
+            if (prev != 0 && fat_set(prev, nc) != 0)
+            {
+                fs_free_chain(nc);
+                return -1;
+            }
+
+            prev = nc;
+            cur = 0;
+            have++;
+        }
+    }
+
+    if (need == 0)
+    {
+        if (new_first != 0)
+            fs_free_chain(new_first);
+
+        *first = 0;
+        return 0;
+    }
+
+    if (cur != 0)
+    {
+        fat_set(prev, FS_FAT_EOC);
+        fs_free_chain(cur);
+    }
+
+    *first = new_first;
+    return 0;
+}
+
+int fs_file_resize(int index, unsigned int size)
+{
+    unsigned int first;
+
+    if (index < 0 || index >= fs_dir_cap || !directory[index].used)
+        return 0;
+
+    if (directory[index].type != FS_TYPE_FILE)
+        return 0;
+
+    first = directory[index].first;
+
+    if (fs_chain_resize(&first, size) != 0)
+        return 0;
+
+    directory[index].first = first;
+    directory[index].size = size;
+    return 1;
+}
+
+int fs_chain_write_at(unsigned int first, unsigned int offset,
+                      const unsigned char* data, unsigned int length)
+{
+    unsigned char tmp[512];
+    unsigned int csz = fs_sb.csec * 512u;
+    unsigned int c = first;
+    unsigned int skip = offset / csz;
+    unsigned int within = offset % csz;
+    unsigned int done = 0;
+
+    if (length == 0)
+        return 0;
+
+    while (skip > 0)
+    {
+        if (!cluster_ok(c))
+            return -1;
+
+        c = fs_fat_get(c);
+        skip--;
+    }
+
+    while (done < length)
+    {
+        unsigned int sec = within / 512u;
+        unsigned int so = within % 512u;
+
+        if (!cluster_ok(c))
+            return -1;
+
+        for (; sec < fs_sb.csec && done < length; sec++, so = 0)
+        {
+            unsigned int chunk = 512u - so;
+
+            if (chunk > length - done)
+                chunk = length - done;
+
+            if (so == 0 && chunk == 512u)
+            {
+                for (unsigned int i = 0; i < 512u; i++)
+                    tmp[i] = data[done + i];
+            }
+            else
+            {
+                if (fs_read_lba(cluster_lba(c) + sec, tmp) != 0)
+                    return -1;
+
+                for (unsigned int i = 0; i < chunk; i++)
+                    tmp[so + i] = data[done + i];
+            }
+
+            if (fs_write_lba(cluster_lba(c) + sec, tmp) != 0)
+                return -1;
+
+            done += chunk;
+        }
+
+        within = 0;
+
+        if (done < length)
+            c = fs_fat_get(c);
+    }
+
+    return 0;
+}
+
+int fs_file_write_at(int index, unsigned int offset,
+                     const unsigned char* data, unsigned int length)
+{
+    if (index < 0 || index >= fs_dir_cap || !directory[index].used)
+        return 0;
+
+    if (directory[index].type != FS_TYPE_FILE)
+        return 0;
+
+    if (data == 0 || length == 0)
+        return length == 0;
+
+    if (offset > directory[index].size ||
+        length > directory[index].size - offset)
+        return 0;
+
+    return fs_chain_write_at(directory[index].first, offset, data, length) == 0;
 }
 
 int fs_file_read(int index, unsigned int offset,

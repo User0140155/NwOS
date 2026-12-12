@@ -1,0 +1,7 @@
+#def NWDOOM_MONSTERS_NWH
+
+0A monsters_init();
+0A monsters_update();
+0A monsters_draw();
+
+#end

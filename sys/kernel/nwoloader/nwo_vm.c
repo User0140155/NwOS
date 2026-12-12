@@ -1,8 +1,11 @@
 #include "nwo_vm.h"
+#include "image/img_decoder.h"
 
 void print(const char* text);
 void print_int(int number);
-void putchar_os(char c);
+void putchar_os(uint32_t c);
+int strcmp(const char* a, const char* b);
+void* memcpy(void* dst, const void* src, unsigned int n);
 
 void read_line(char* buffer, int max);
 
@@ -32,10 +35,23 @@ int nwf_fs_rename(const char* old_name, const char* new_name);
 void nwf_fs_props(int index);
 int nwf_fs_write(const char* name, const char* text);
 int nwf_fs_read(const char* name, char* buffer, unsigned int max_size);
+int fs_read_binary_path(const char* path, unsigned char* buffer,
+                        unsigned int max_size, unsigned int* out_size);
+int fs_write_binary_path(const char* path, const unsigned char* data,
+                         unsigned int size);
+int nwf_disk_count(void);
+int nwf_disk_letter(int idx);
+unsigned int nwf_disk_total_mb(int idx);
+int nwf_disk_used_percent(int idx);
+int nwf_disk_free_mb(int idx);
+int nwf_disk_has_fs(int idx);
+int nwf_disk_change(int idx);
+const char* nwf_disk_model(int idx);
 void fb_draw_cursor(int x, int y);
 void fb_clear(unsigned int color);
 void fb_subsurface_present(void);
 void fb_draw_rect(int x, int y, int w, int h, unsigned int color);
+void fb_draw_image_transparent(int x, int y, const uint16_t* data, int width, int height);
 int gui_term_shi(int op, int a);
 void gui_term_set_view(int x, int y, int w, int h, int scroll);
 void gui_term_pending_run(const char* filename);
@@ -54,6 +70,20 @@ void fb_draw_ellipse(int x, int y, int w, int h, unsigned int c1, unsigned int c
 void fb_draw_bubble(int cx, int cy, int r, int alpha);
 void fb_draw_frame(int x, int y, int w, int h, unsigned int color);
 void fb_draw_cube_default(unsigned int color);
+void fb_draw_line(int x0, int y0, int x1, int y1, unsigned int color);
+void fb_draw_tri(int x0, int y0, int x1, int y1, int x2, int y2, unsigned int color);
+void fb_draw_cube3d(int cx, int cy, int size, int rx, int ry, int depth, unsigned int color);
+void fb_draw_line3d(int x0, int y0, int z0, int x1, int y1, int z1,
+                    int cx, int cy, int scale, unsigned int color);
+void fb_draw_pyramid3d(int cx, int cy, int size, int rx, int ry, int depth, unsigned int color);
+int fb_sin_deg(int deg);
+int fb_cos_deg(int deg);
+void fb_draw_tex_rect(int x, int y, int w, int h,
+                      const unsigned short* tex, int tw, int th);
+void fb_draw_tex_column(int x, int y, int h,
+                        const unsigned short* tex, int u, int shade);
+void fb_draw_tex_column_w(int x, int y, int w, int h,
+                          const unsigned short* tex, int u, int shade);
 void fb_draw_window(int x, int y, int w, int h, unsigned int color, const char* title);
 void fb_draw_text(int x, int y, const char* text, unsigned int color);
 void fb_draw_int(int x, int y, int value, unsigned int color);
@@ -110,6 +140,10 @@ unsigned int port_inl(unsigned short port);
 #define OP_DIALOG_INPUT 0xCA
 #define OP_DIALOG_CONFIRM 0xCB
 #define OP_RUN_EMBEDDED 0xCC
+#define OP_FS_READ_TEXT  0xF5
+#define OP_ETC_PATH      0xF6
+#define OP_ETC_FILE      0xF7
+#define OP_MKDIR_P       0xF8
 #define OP_TERM_RUN    0xCD
 #define OP_TERM_VIEW   0xCE
 #define OP_FS_PROPS    0xCF
@@ -137,6 +171,18 @@ unsigned int port_inl(unsigned short port);
 #define OP_GUI_ENTRY_GET  0xD8
 #define OP_GUI_ENTRY_SCAN 0xD9
 #define OP_GUI_ON_ENTER   0xDA
+
+/* images and disk information (NwC 2A img / nw::image / nw::disk_*) */
+#define OP_GUI_IMAGE      0xDB
+#define OP_IMAGE_DRAW     0xE0
+#define OP_DISK_COUNT     0xE1
+#define OP_DISK_LETTER    0xE2
+#define OP_DISK_TOTAL_MB  0xE3
+#define OP_DISK_USED_PCT  0xE4
+#define OP_DISK_FREE_MB   0xE5
+#define OP_DISK_HAS_FS    0xE6
+#define OP_DRIVE_ENTER    0xE7
+#define OP_DISK_MODEL     0xE8
 
 #define OP_JUMP         0x80
 #define OP_JUMP_FALSE   0x81
@@ -175,18 +221,46 @@ static int vm_window_dh = 0;
 static int vm_cancel_enabled = 0;
 static int vm_cancel_requested = 0;
 
+/* A program launched from the GUI terminal runs a nested VM. The VM struct
+ * itself is per-execution, but the pools below are global: save them so the
+ * suspended GUI can continue after the nested program exits. */
+#define VM_SAVE_DEPTH 2
+void nwo_vm_state_push(void);
+void nwo_vm_state_pop(void);
+
 #define VM_GUI_MAX_WIDGETS 32
 #define VM_GUI_TEXT_MAX 128
+#define VM_GUI_IMG_MAX_DIM 96
+#define VM_IMAGE_FILE_MAX (512u * 1024u)
+
 typedef struct {
     int used;
-    int type; /*1 label 2 button 3 entry*/
+    int type; /*1 label 2 button 3 entry 4 image*/
     int x,y,w,h;
     unsigned int fg,bg;
     char text[VM_GUI_TEXT_MAX];
     char value[VM_GUI_TEXT_MAX];
     int enter_func; /* function index, -1 none */
+    int img_w, img_h;
+    int visible;
+    char path[128];
 } VmGuiWidget;
 static VmGuiWidget vm_gui_widgets[VM_GUI_MAX_WIDGETS];
+/* Per-widget decoded RGB565 pixels (type 4 widgets). */
+static uint16_t vm_gui_img_pixels[VM_GUI_MAX_WIDGETS]
+                                 [VM_GUI_IMG_MAX_DIM * VM_GUI_IMG_MAX_DIM];
+static unsigned char vm_image_file[VM_IMAGE_FILE_MAX];
+/* 64x64 textures loaded from NwOS files for NwDoom. */
+#define VM_TEX_SLOTS 8
+#define VM_TEX_DIM   64
+static uint16_t vm_tex_pixels[VM_TEX_SLOTS][VM_TEX_DIM * VM_TEX_DIM];
+static int vm_tex_ready[VM_TEX_SLOTS];
+static uint16_t vm_image_pixels[NW_IMAGE_MAX_WIDTH * NW_IMAGE_MAX_HEIGHT];
+static uint16_t vm_image_scaled[NW_IMAGE_MAX_WIDTH * NW_IMAGE_MAX_HEIGHT];
+/* Small cache so repeatedly drawn icons are decoded only once. */
+static char vm_image_last_path[128];
+static uint16_t vm_image_last_pixels[NW_IMAGE_MAX_WIDTH * NW_IMAGE_MAX_HEIGHT];
+static unsigned int vm_image_last_w = 0, vm_image_last_h = 0;
 static int vm_gui_root_active = 0;
 static int vm_gui_root_w = 256;
 static int vm_gui_root_h = 256;
@@ -199,12 +273,119 @@ static int vm_gui_strlen(const char* s){ int n=0; if(!s) return 0; while(s[n]) n
 static void vm_gui_strcpy(char* d, const char* s, int max){ int i=0; if(!d||!s||max<=0) return; while(s[i] && i<max-1){ d[i]=s[i]; i++; } d[i]=0; }
 
 static void vm_gui_reset(void){
-    for(int i=0;i<VM_GUI_MAX_WIDGETS;i++){ vm_gui_widgets[i].used=0; vm_gui_widgets[i].enter_func=-1; vm_gui_widgets[i].text[0]=0; vm_gui_widgets[i].value[0]=0; }
+    for(int i=0;i<VM_GUI_MAX_WIDGETS;i++){
+        vm_gui_widgets[i].used=0; vm_gui_widgets[i].enter_func=-1;
+        vm_gui_widgets[i].text[0]=0; vm_gui_widgets[i].value[0]=0;
+        vm_gui_widgets[i].path[0]=0; vm_gui_widgets[i].img_w=0;
+        vm_gui_widgets[i].img_h=0; vm_gui_widgets[i].visible=1;
+    }
     vm_gui_root_active=0; vm_gui_root_w=256; vm_gui_root_h=256; vm_gui_root_bg=0x101010; vm_gui_res_w=1; vm_gui_res_h=1; vm_gui_focus=-1;
+    vm_image_last_path[0]=0; vm_image_last_w=0; vm_image_last_h=0;
 }
 static int vm_gui_alloc(int type){
-    for(int i=1;i<VM_GUI_MAX_WIDGETS;i++) if(!vm_gui_widgets[i].used){ vm_gui_widgets[i].used=1; vm_gui_widgets[i].type=type; vm_gui_widgets[i].enter_func=-1; vm_gui_widgets[i].text[0]=0; vm_gui_widgets[i].value[0]=0; vm_gui_widgets[i].w=120; vm_gui_widgets[i].h=24; return i; }
+    for(int i=1;i<VM_GUI_MAX_WIDGETS;i++) if(!vm_gui_widgets[i].used){
+        vm_gui_widgets[i].used=1; vm_gui_widgets[i].type=type;
+        vm_gui_widgets[i].enter_func=-1; vm_gui_widgets[i].text[0]=0;
+        vm_gui_widgets[i].value[0]=0; vm_gui_widgets[i].path[0]=0;
+        vm_gui_widgets[i].img_w=0; vm_gui_widgets[i].img_h=0;
+        vm_gui_widgets[i].visible=1;
+        vm_gui_widgets[i].w=120; vm_gui_widgets[i].h=24;
+        return i;
+    }
     return -1;
+}
+
+/* Load and decode a .png/.jpg file into the shared decode buffer. */
+static int vm_image_decode_file(const char* path, uint16_t* pixels,
+                                unsigned int capacity,
+                                unsigned int* width, unsigned int* height)
+{
+    unsigned int w = 0, h = 0;
+
+    unsigned int file_size = 0;
+
+    if (!path || path[0] == 0 || !pixels) return -1;
+    if (!fs_read_binary_path(path, vm_image_file, sizeof(vm_image_file), &file_size)) return -1;
+    if (nw_image_decode(vm_image_file, file_size,
+                        pixels, capacity, &w, &h) != 0) return -1;
+    if (w == 0 || h == 0) return -1;
+    *width = w;
+    *height = h;
+    return 0;
+}
+
+static int vm_image_decode_file_cached(const char* path,
+                                       unsigned int* width,
+                                       unsigned int* height)
+{
+    if (!path || path[0] == 0) return -1;
+
+    if (vm_image_last_w != 0 && strcmp(vm_image_last_path, path) == 0)
+    {
+        *width = vm_image_last_w;
+        *height = vm_image_last_h;
+        memcpy(vm_image_pixels, vm_image_last_pixels, sizeof(vm_image_pixels));
+        return 0;
+    }
+
+    if (vm_image_decode_file(path, vm_image_pixels,
+                             NW_IMAGE_MAX_WIDTH * NW_IMAGE_MAX_HEIGHT,
+                             width, height) != 0)
+        return -1;
+
+    vm_gui_strcpy(vm_image_last_path, path, (int)sizeof(vm_image_last_path));
+    vm_image_last_w = *width;
+    vm_image_last_h = *height;
+    memcpy(vm_image_last_pixels, vm_image_pixels, sizeof(vm_image_pixels));
+    return 0;
+}
+
+/* Nearest-neighbour resize, used for both img() widgets and nw::image(). */
+static void vm_image_resize(uint16_t* dst, unsigned int dw, unsigned int dh,
+                            const uint16_t* src, unsigned int sw, unsigned int sh)
+{
+    if (!dst || !src || dw == 0 || dh == 0 || sw == 0 || sh == 0) return;
+
+    for (unsigned int y = 0; y < dh; y++)
+    {
+        unsigned int iy = y * sh / dh;
+        for (unsigned int x = 0; x < dw; x++)
+        {
+            unsigned int ix = x * sw / dw;
+            dst[y * dw + x] = src[iy * sw + ix];
+        }
+    }
+}
+
+/* Scale a decoded picture down to the widget cache size, keeping its ratio. */
+static void vm_image_fit(uint16_t* dst, unsigned int max_dim,
+                         const uint16_t* src, unsigned int sw, unsigned int sh,
+                         unsigned int* out_w, unsigned int* out_h)
+{
+    unsigned int dw = sw;
+    unsigned int dh = sh;
+
+    if (!dst || !src || !out_w || !out_h || sw == 0 || sh == 0) return;
+
+    if (sw > max_dim || sh > max_dim)
+    {
+        if (sw >= sh)
+        {
+            dw = max_dim;
+            dh = sh * max_dim / sw;
+        }
+        else
+        {
+            dh = max_dim;
+            dw = sw * max_dim / sh;
+        }
+        if (dh == 0) dh = 1;
+        if (dw == 0) dw = 1;
+    }
+
+    vm_image_resize(dst, dw, dh, src, sw, sh);
+    *out_w = dw;
+    *out_h = dh;
 }
 static void vm_gui_draw(void){
     if(!vm_gui_root_active) return;
@@ -220,6 +401,10 @@ static void vm_gui_draw(void){
         if(wg->type==1){ fb_draw_text(x,y,wg->text,wg->fg); }
         else if(wg->type==2){ fb_draw_rect(x-4,y-2, (int)vm_gui_strlen(wg->text)*8+8, 20, wg->bg); fb_draw_text(x,y,wg->text,wg->fg); }
         else if(wg->type==3){ fb_draw_rect(x-4,y-2, wg->w, 20, wg->bg); const char* t=wg->value[0]?wg->value:wg->text; fb_draw_text(x,y,t,wg->fg); if(vm_gui_focus==i) fb_draw_rect(x+(int)vm_gui_strlen(t)*8,y+10,8,2,wg->fg); }
+        else if(wg->type==4){
+            if(wg->visible && wg->img_w>0 && wg->img_h>0)
+                fb_draw_image_transparent(x, y, vm_gui_img_pixels[i], wg->img_w, wg->img_h);
+        }
     }
     if (vm_window_active) fb_subsurface_present();
     else fb_present();
@@ -241,15 +426,17 @@ void nwo_vm_window_end(void)
 
 void nwo_vm_cancel_begin(void)
 {
+    nwo_vm_state_push();
     vm_cancel_enabled = 1;
     vm_cancel_requested = 0;
-    while (keyboard_take_ctrl_c()) { }
+    for (int i = 0; i < 16 && keyboard_take_ctrl_c(); i++) { }
 }
 
 void nwo_vm_cancel_end(void)
 {
     vm_cancel_enabled = 0;
     vm_cancel_requested = 0;
+    nwo_vm_state_pop();
 }
 
 int nwo_vm_cancelled(void)
@@ -357,6 +544,19 @@ static int  vm_file_len = 0;
 #define OP_WALLPAPER    0x78
 #define OP_DRAW_INT     0x79
 #define OP_FLUSH        0x7A
+
+/* 3D / geometry primitives */
+#define OP_DRAW_LINE    0x7B
+#define OP_DRAW_TRI     0x7C
+#define OP_DRAW_CUBE3D  0x7D
+#define OP_DRAW_LINE3D  0x7E
+#define OP_DRAW_PYRAMID 0x7F
+#define OP_SIN          0xE9
+#define OP_COS          0xEA
+#define OP_TEX_LOAD     0xEB
+#define OP_TEX_RECT     0xEC
+#define OP_TEX_COLUMN   0xED
+#define OP_TEX_COLUMN_W 0xEE
 
 #define OP_JUMP         0x80
 #define OP_JUMP_FALSE   0x81
@@ -467,6 +667,117 @@ typedef struct
 static VmFunctionEntry vm_functions[NWO_MAX_FUNCTIONS];
 static int vm_function_count = 0;
 static int vm_main_index = -1;
+
+typedef struct
+{
+    char strings[NWO_VARIABLES][NWO_INPUT_SIZE];
+    int literal_next;
+    char literals[VM_LITERAL_SLOTS][NWO_INPUT_SIZE];
+    VmValue arrays[NWO_ARRAY_POOL_SIZE];
+    int arrays_used;
+    char array_strings[NWO_ARRAY_STRING_SLOTS][NWO_INPUT_SIZE];
+    int array_strings_used;
+    VmShadow shadows[NWO_SHADOW_POOL];
+    int shadows_used;
+    VmFunctionEntry functions[NWO_MAX_FUNCTIONS];
+    int function_count;
+    int main_index;
+    VmGuiWidget widgets[VM_GUI_MAX_WIDGETS];
+    uint16_t gui_img[VM_GUI_MAX_WIDGETS]
+                    [VM_GUI_IMG_MAX_DIM * VM_GUI_IMG_MAX_DIM];
+    uint16_t tex[VM_TEX_SLOTS][VM_TEX_DIM * VM_TEX_DIM];
+    int tex_ready[VM_TEX_SLOTS];
+    int root_active, root_w, root_h, root_res_w, root_res_h, root_focus;
+    unsigned int root_bg;
+    int window_active, window_dx, window_dy, window_dw, window_dh;
+    int cancel_enabled, cancel_requested;
+} VmSavedState;
+
+static VmSavedState vm_saved[VM_SAVE_DEPTH];
+static int vm_saved_depth = 0;
+
+void nwo_vm_state_push(void)
+{
+    if (vm_saved_depth >= VM_SAVE_DEPTH) return;
+
+    VmSavedState* s = &vm_saved[vm_saved_depth++];
+
+    memcpy(s->strings, vm_string_storage, sizeof(s->strings));
+    s->literal_next = vm_literal_next;
+    memcpy(s->literals, vm_literal_storage, sizeof(s->literals));
+    memcpy(s->arrays, vm_array_pool, sizeof(s->arrays));
+    s->arrays_used = vm_array_pool_used;
+    memcpy(s->array_strings, vm_array_string_storage, sizeof(s->array_strings));
+    s->array_strings_used = vm_array_string_used;
+    memcpy(s->shadows, vm_shadow_pool, sizeof(s->shadows));
+    s->shadows_used = vm_shadow_used;
+    memcpy(s->functions, vm_functions, sizeof(s->functions));
+    s->function_count = vm_function_count;
+    s->main_index = vm_main_index;
+    memcpy(s->widgets, vm_gui_widgets, sizeof(s->widgets));
+    memcpy(s->gui_img, vm_gui_img_pixels, sizeof(s->gui_img));
+    memcpy(s->tex, vm_tex_pixels, sizeof(s->tex));
+    memcpy(s->tex_ready, vm_tex_ready, sizeof(s->tex_ready));
+    s->root_active = vm_gui_root_active;
+    s->root_w = vm_gui_root_w;
+    s->root_h = vm_gui_root_h;
+    s->root_res_w = vm_gui_res_w;
+    s->root_res_h = vm_gui_res_h;
+    s->root_bg = vm_gui_root_bg;
+    s->root_focus = vm_gui_focus;
+    s->window_active = vm_window_active;
+    s->window_dx = vm_window_dx;
+    s->window_dy = vm_window_dy;
+    s->window_dw = vm_window_dw;
+    s->window_dh = vm_window_dh;
+    s->cancel_enabled = 0;
+    s->cancel_requested = 0;
+
+    vm_literal_next = 0;
+    vm_array_pool_used = 0;
+    vm_array_string_used = 0;
+    vm_shadow_used = 0;
+    vm_gui_reset();
+    vm_window_active = 0;
+}
+
+void nwo_vm_state_pop(void)
+{
+    if (vm_saved_depth <= 0) return;
+
+    VmSavedState* s = &vm_saved[--vm_saved_depth];
+
+    memcpy(vm_string_storage, s->strings, sizeof(s->strings));
+    vm_literal_next = s->literal_next;
+    memcpy(vm_literal_storage, s->literals, sizeof(s->literals));
+    memcpy(vm_array_pool, s->arrays, sizeof(s->arrays));
+    vm_array_pool_used = s->arrays_used;
+    memcpy(vm_array_string_storage, s->array_strings, sizeof(s->array_strings));
+    vm_array_string_used = s->array_strings_used;
+    memcpy(vm_shadow_pool, s->shadows, sizeof(s->shadows));
+    vm_shadow_used = s->shadows_used;
+    memcpy(vm_functions, s->functions, sizeof(s->functions));
+    vm_function_count = s->function_count;
+    vm_main_index = s->main_index;
+    memcpy(vm_gui_widgets, s->widgets, sizeof(s->widgets));
+    memcpy(vm_gui_img_pixels, s->gui_img, sizeof(s->gui_img));
+    memcpy(vm_tex_pixels, s->tex, sizeof(s->tex));
+    memcpy(vm_tex_ready, s->tex_ready, sizeof(s->tex_ready));
+    vm_gui_root_active = s->root_active;
+    vm_gui_root_w = s->root_w;
+    vm_gui_root_h = s->root_h;
+    vm_gui_res_w = s->root_res_w;
+    vm_gui_res_h = s->root_res_h;
+    vm_gui_root_bg = s->root_bg;
+    vm_gui_focus = s->root_focus;
+    vm_window_active = s->window_active;
+    vm_window_dx = s->window_dx;
+    vm_window_dy = s->window_dy;
+    vm_window_dw = s->window_dw;
+    vm_window_dh = s->window_dh;
+    vm_cancel_enabled = s->cancel_enabled;
+    vm_cancel_requested = s->cancel_requested;
+}
 
 typedef struct
 {
@@ -2313,6 +2624,99 @@ int nwo_execute(
                 if (!vm_push(&vm, v)) return -1;
                 break;
             }
+            case OP_FS_READ_TEXT:
+            {
+                char name[256];
+                VmValue v;
+                if (!vm_pop_string(&vm, name, sizeof(name))) return -1;
+                vm_file_buf[0] = '\0';
+                (void)nwf_fs_read(name, vm_file_buf, VM_FILE_BUF_SIZE);
+                v.type = VM_STRING;
+                v.as.string = vm_file_buf;
+                {
+                    unsigned int sl=0; while(vm_file_buf[sl]) sl++; v.string_length = sl;
+                }
+                if (!vm_push(&vm, v)) return -1;
+                break;
+            }
+            case OP_ETC_PATH:
+            {
+                /* normalize/ensure etc dir path exists; returns path */
+                char path[256];
+                VmValue v;
+                if (!vm_pop_string(&vm, path, sizeof(path))) return -1;
+                /* ensure directories exist by creating a temp marker via fs_write_binary_path trick: create dir path */
+                {
+                    char tmp[300];
+                    int p = 0;
+                    while (path[p] && p < 280) { tmp[p] = path[p]; p++; }
+                    if (p > 0 && tmp[p-1] != '/') tmp[p++] = '/';
+                    tmp[p] = '\0';
+                    /* create dirs by writing then deleting a marker */
+                    {
+                        char marker[320];
+                        int m = 0; int i = 0;
+                        while (tmp[i] && m < 300) marker[m++] = tmp[i++];
+                        marker[m] = '\0';
+                        /* append .keep */
+                        const char* k = ".keep"; while (*k && m < 318) marker[m++] = *k++; marker[m] = '\0';
+                        (void)fs_write_binary_path(marker, (const unsigned char*)"", 0);
+                    }
+                }
+                v.type = VM_STRING;
+                /* return the original path */
+                {
+                    static char etc_buf[256];
+                    int i=0; while(path[i] && i<255){etc_buf[i]=path[i];i++;} etc_buf[i]='\0';
+                    v.as.string = etc_buf;
+                    v.string_length = (unsigned int)i;
+                }
+                if (!vm_push(&vm, v)) return -1;
+                break;
+            }
+            case OP_ETC_FILE:
+            {
+                /* (name, base) -> full path string; ensure base dir exists */
+                char base[256];
+                char name[256];
+                static char out[320];
+                VmValue v;
+                if (!vm_pop_string(&vm, base, sizeof(base))) return -1;
+                if (!vm_pop_string(&vm, name, sizeof(name))) return -1;
+                int p = 0;
+                for (int i=0; base[i] && p < 300; i++) out[p++] = base[i];
+                if (p > 0 && out[p-1] != '/') out[p++] = '/';
+                for (int i=0; name[i] && p < 318; i++) out[p++] = name[i];
+                out[p] = '\0';
+                /* ensure base dir exists */
+                {
+                    char marker[340];
+                    int m=0; for(int i=0;base[i]&&m<300;i++) marker[m++]=base[i];
+                    if (m>0 && marker[m-1] != '/') marker[m++]='/';
+                    const char* k=".keep"; while(*k && m<338) marker[m++]=*k++; marker[m]='\0';
+                    (void)fs_write_binary_path(marker, (const unsigned char*)"", 0);
+                }
+                v.type = VM_STRING; v.as.string = out; v.string_length = (unsigned int)p;
+                if (!vm_push(&vm, v)) return -1;
+                break;
+            }
+            case OP_MKDIR_P:
+            {
+                char path[256];
+                VmValue v;
+                if (!vm_pop_string(&vm, path, sizeof(path))) return -1;
+                /* create marker to force dir creation */
+                {
+                    char marker[320];
+                    int m=0; for(int i=0; path[i] && m<300; i++) marker[m++]=path[i];
+                    if (m>0 && marker[m-1] != '/') marker[m++]='/';
+                    const char* k=".keep"; while(*k && m<318) marker[m++]=*k++; marker[m]='\0';
+                    (void)fs_write_binary_path(marker,(const unsigned char*)"",0);
+                }
+                v.type = VM_INT; v.as.integer = 1;
+                if (!vm_push(&vm, v)) return -1;
+                break;
+            }
             case OP_FS_RENAME:
             {
                 char old_name[256];
@@ -2524,6 +2928,138 @@ int nwo_execute(
                 VmValue f,h; if(!vm_pop(&vm,&f)) return -1; if(!vm_pop(&vm,&h)) return -1;
                 int id=vm_to_int(&h); int fn=vm_to_int(&f);
                 if(id>0 && id<VM_GUI_MAX_WIDGETS && vm_gui_widgets[id].used) vm_gui_widgets[id].enter_func=fn;
+                break;
+            }
+            case OP_GUI_IMAGE:
+            {
+                VmValue visible, y, x, src, parent;
+                char path[128];
+                int id;
+                unsigned int iw = 0, ih = 0;
+
+                if (!vm_pop(&vm, &visible)) return -1;
+                if (!vm_pop(&vm, &y)) return -1;
+                if (!vm_pop(&vm, &x)) return -1;
+                if (!vm_pop_string(&vm, path, sizeof(path))) return -1;
+                if (!vm_pop(&vm, &parent)) return -1;
+                (void)parent;
+
+                id = vm_gui_alloc(4);
+                if (id >= 0)
+                {
+                    VmGuiWidget* wg = &vm_gui_widgets[id];
+                    wg->x = vm_to_int(&x);
+                    wg->y = vm_to_int(&y);
+                    wg->visible = vm_to_int(&visible) ? 1 : 0;
+                    vm_gui_strcpy(wg->path, path, (int)sizeof(wg->path));
+
+                    if (vm_image_decode_file(path, vm_image_pixels,
+                                             NW_IMAGE_MAX_WIDTH * NW_IMAGE_MAX_HEIGHT,
+                                             &iw, &ih) == 0)
+                    {
+                        vm_image_fit(vm_gui_img_pixels[id], VM_GUI_IMG_MAX_DIM,
+                                     vm_image_pixels, iw, ih, &iw, &ih);
+                        wg->img_w = (int)iw;
+                        wg->img_h = (int)ih;
+                        wg->w = (int)iw;
+                        wg->h = (int)ih;
+                    }
+                    else
+                    {
+                        /* Missing file: let the program draw its own fallback. */
+                        wg->used = 0;
+                        id = -1;
+                    }
+                }
+
+                { VmValue v; v.type = VM_INT; v.as.integer = id; if (!vm_push(&vm, v)) return -1; }
+                vm_gui_draw();
+                break;
+            }
+            case OP_IMAGE_DRAW:
+            {
+                VmValue height, width, y, x, src;
+                char path[128];
+                unsigned int iw = 0, ih = 0;
+                int result = 0;
+
+                if (!vm_pop(&vm, &height)) return -1;
+                if (!vm_pop(&vm, &width)) return -1;
+                if (!vm_pop(&vm, &y)) return -1;
+                if (!vm_pop(&vm, &x)) return -1;
+                if (!vm_pop_string(&vm, path, sizeof(path))) return -1;
+
+                if (vm_image_decode_file_cached(path, &iw, &ih) == 0)
+                {
+                    int dw = vm_to_int(&width);
+                    int dh = vm_to_int(&height);
+                    int px = vm_to_int(&x);
+                    int py = vm_to_int(&y);
+
+                    if (dw <= 0) dw = (int)iw;
+                    if (dh <= 0) dh = (int)ih;
+                    if (dw > (int)NW_IMAGE_MAX_WIDTH) dw = (int)NW_IMAGE_MAX_WIDTH;
+                    if (dh > (int)NW_IMAGE_MAX_HEIGHT) dh = (int)NW_IMAGE_MAX_HEIGHT;
+
+                    if (dw == (int)iw && dh == (int)ih)
+                    {
+                        fb_draw_image_transparent(px, py, vm_image_pixels, (int)iw, (int)ih);
+                    }
+                    else
+                    {
+                        vm_image_resize(vm_image_scaled, (unsigned int)dw, (unsigned int)dh,
+                                        vm_image_pixels, iw, ih);
+                        fb_draw_image_transparent(px, py, vm_image_scaled, dw, dh);
+                    }
+                    result = 1;
+                }
+
+                { VmValue v; v.type = VM_INT; v.as.integer = result; if (!vm_push(&vm, v)) return -1; }
+                break;
+            }
+            case OP_DISK_COUNT:
+            {
+                VmValue v;
+                v.type = VM_INT;
+                v.as.integer = nwf_disk_count();
+                if (!vm_push(&vm, v)) return -1;
+                break;
+            }
+            case OP_DISK_MODEL:
+            {
+                VmValue idx, v;
+                if (!vm_pop(&vm, &idx)) return -1;
+                v.type = VM_STRING;
+                v.as.string = nwf_disk_model(vm_to_int(&idx));
+                v.string_length = 0;
+                while (v.as.string && v.as.string[v.string_length] && v.string_length < NWO_INPUT_SIZE - 1)
+                    v.string_length++;
+                if (!vm_push(&vm, v)) return -1;
+                break;
+            }
+            case OP_DISK_LETTER:
+            case OP_DISK_TOTAL_MB:
+            case OP_DISK_USED_PCT:
+            case OP_DISK_FREE_MB:
+            case OP_DISK_HAS_FS:
+            case OP_DRIVE_ENTER:
+            {
+                VmValue idx, v;
+                int n, result = 0;
+
+                if (!vm_pop(&vm, &idx)) return -1;
+                n = vm_to_int(&idx);
+
+                if (opcode == OP_DISK_LETTER) result = nwf_disk_letter(n);
+                else if (opcode == OP_DISK_TOTAL_MB) result = (int)nwf_disk_total_mb(n);
+                else if (opcode == OP_DISK_USED_PCT) result = nwf_disk_used_percent(n);
+                else if (opcode == OP_DISK_FREE_MB) result = (int)nwf_disk_free_mb(n);
+                else if (opcode == OP_DISK_HAS_FS) result = nwf_disk_has_fs(n) ? 1 : 0;
+                else result = nwf_disk_change(n);
+
+                v.type = VM_INT;
+                v.as.integer = result;
+                if (!vm_push(&vm, v)) return -1;
                 break;
             }
             case OP_BUF_CLEAR:
@@ -3253,6 +3789,188 @@ int nwo_execute(
                 break;
             }
 
+            /* ---- 3D / geometry primitives ---- */
+            case OP_DRAW_LINE:
+            {
+                VmValue color, y2, x2, y, x;
+                if (!vm_pop(&vm, &color) || !vm_pop(&vm, &y2) ||
+                    !vm_pop(&vm, &x2) || !vm_pop(&vm, &y) ||
+                    !vm_pop(&vm, &x)) return -1;
+                graphics_begin();
+                fb_draw_line(vm_to_int(&x), vm_to_int(&y),
+                             vm_to_int(&x2), vm_to_int(&y2),
+                             (unsigned int)vm_to_int(&color));
+                break;
+            }
+            case OP_DRAW_TRI:
+            {
+                VmValue color, y2, x2, y1, x1, y0, x0;
+                if (!vm_pop(&vm, &color) || !vm_pop(&vm, &y2) ||
+                    !vm_pop(&vm, &x2) || !vm_pop(&vm, &y1) ||
+                    !vm_pop(&vm, &x1) || !vm_pop(&vm, &y0) ||
+                    !vm_pop(&vm, &x0)) return -1;
+                graphics_begin();
+                fb_draw_tri(vm_to_int(&x0), vm_to_int(&y0),
+                            vm_to_int(&x1), vm_to_int(&y1),
+                            vm_to_int(&x2), vm_to_int(&y2),
+                            (unsigned int)vm_to_int(&color));
+                break;
+            }
+            case OP_DRAW_CUBE3D:
+            {
+                VmValue color, depth, ry, rx, size, cy, cx;
+                if (!vm_pop(&vm, &color) || !vm_pop(&vm, &depth) ||
+                    !vm_pop(&vm, &ry) || !vm_pop(&vm, &rx) ||
+                    !vm_pop(&vm, &size) || !vm_pop(&vm, &cy) ||
+                    !vm_pop(&vm, &cx)) return -1;
+                graphics_begin();
+                fb_draw_cube3d(vm_to_int(&cx), vm_to_int(&cy),
+                               vm_to_int(&size), vm_to_int(&rx),
+                               vm_to_int(&ry), vm_to_int(&depth),
+                               (unsigned int)vm_to_int(&color));
+                break;
+            }
+            case OP_DRAW_LINE3D:
+            {
+                VmValue color, scale, cy, cx, z1, y1, x1, z0, y0, x0;
+                if (!vm_pop(&vm, &color) || !vm_pop(&vm, &scale) ||
+                    !vm_pop(&vm, &cy) || !vm_pop(&vm, &cx) ||
+                    !vm_pop(&vm, &z1) || !vm_pop(&vm, &y1) ||
+                    !vm_pop(&vm, &x1) || !vm_pop(&vm, &z0) ||
+                    !vm_pop(&vm, &y0) || !vm_pop(&vm, &x0)) return -1;
+                graphics_begin();
+                fb_draw_line3d(vm_to_int(&x0), vm_to_int(&y0), vm_to_int(&z0),
+                               vm_to_int(&x1), vm_to_int(&y1), vm_to_int(&z1),
+                               vm_to_int(&cx), vm_to_int(&cy),
+                               vm_to_int(&scale),
+                               (unsigned int)vm_to_int(&color));
+                break;
+            }
+            case OP_DRAW_PYRAMID:
+            {
+                VmValue color, depth, ry, rx, size, cy, cx;
+                if (!vm_pop(&vm, &color) || !vm_pop(&vm, &depth) ||
+                    !vm_pop(&vm, &ry) || !vm_pop(&vm, &rx) ||
+                    !vm_pop(&vm, &size) || !vm_pop(&vm, &cy) ||
+                    !vm_pop(&vm, &cx)) return -1;
+                graphics_begin();
+                fb_draw_pyramid3d(vm_to_int(&cx), vm_to_int(&cy),
+                                  vm_to_int(&size), vm_to_int(&rx),
+                                  vm_to_int(&ry), vm_to_int(&depth),
+                                  (unsigned int)vm_to_int(&color));
+                break;
+            }
+
+            case OP_SIN:
+            case OP_COS:
+            {
+                VmValue angle;
+                if (!vm_pop(&vm, &angle)) return -1;
+                VmValue result;
+                result.type = VM_INT;
+                result.as.integer = (opcode == OP_SIN)
+                    ? fb_sin_deg(vm_to_int(&angle))
+                    : fb_cos_deg(vm_to_int(&angle));
+                if (!vm_push(&vm, result)) return -1;
+                break;
+            }
+
+            case OP_TEX_LOAD:
+            {
+                VmValue slot;
+                VmValue path;
+                char file[128];
+                unsigned int w = 0, h = 0;
+                int ok = 0;
+                int index;
+
+                if (!vm_pop(&vm, &slot)) return -1;
+                if (!vm_pop_string(&vm, file, sizeof(file))) return -1;
+
+                index = vm_to_int(&slot);
+                if (index >= 0 && index < VM_TEX_SLOTS)
+                {
+                    unsigned int size = 0;
+                    if (fs_read_binary_path(file, vm_image_file,
+                                            sizeof(vm_image_file), &size) &&
+                        nw_image_decode(vm_image_file, size, vm_image_pixels,
+                                        NW_IMAGE_MAX_WIDTH * NW_IMAGE_MAX_HEIGHT,
+                                        &w, &h) == 0 && w && h)
+                    {
+                        vm_image_resize(vm_tex_pixels[index], VM_TEX_DIM, VM_TEX_DIM,
+                                        vm_image_pixels, w, h);
+                        vm_tex_ready[index] = 1;
+                        ok = 1;
+                    }
+                }
+
+                { VmValue v; v.type = VM_INT; v.as.integer = ok;
+                  if (!vm_push(&vm, v)) return -1; }
+                break;
+            }
+
+            case OP_TEX_RECT:
+            {
+                VmValue h, w, y, x, slot;
+                int index;
+
+                if (!vm_pop(&vm, &h) || !vm_pop(&vm, &w) ||
+                    !vm_pop(&vm, &y) || !vm_pop(&vm, &x) ||
+                    !vm_pop(&vm, &slot)) return -1;
+
+                index = vm_to_int(&slot);
+                if (index >= 0 && index < VM_TEX_SLOTS && vm_tex_ready[index])
+                {
+                    graphics_begin();
+                    fb_draw_tex_rect(vm_to_int(&x), vm_to_int(&y),
+                                     vm_to_int(&w), vm_to_int(&h),
+                                     vm_tex_pixels[index], VM_TEX_DIM, VM_TEX_DIM);
+                }
+                break;
+            }
+
+            case OP_TEX_COLUMN:
+            {
+                VmValue shade, h, y, x, u, slot;
+                int index;
+
+                if (!vm_pop(&vm, &shade) || !vm_pop(&vm, &h) ||
+                    !vm_pop(&vm, &y) || !vm_pop(&vm, &x) ||
+                    !vm_pop(&vm, &u) || !vm_pop(&vm, &slot)) return -1;
+
+                index = vm_to_int(&slot);
+                if (index >= 0 && index < VM_TEX_SLOTS && vm_tex_ready[index])
+                {
+                    graphics_begin();
+                    fb_draw_tex_column(vm_to_int(&x), vm_to_int(&y),
+                                       vm_to_int(&h), vm_tex_pixels[index],
+                                       vm_to_int(&u), vm_to_int(&shade));
+                }
+                break;
+            }
+
+            case OP_TEX_COLUMN_W:
+            {
+                VmValue shade, h, w, y, x, u, slot;
+                int index;
+
+                if (!vm_pop(&vm, &shade) || !vm_pop(&vm, &h) ||
+                    !vm_pop(&vm, &w) || !vm_pop(&vm, &y) ||
+                    !vm_pop(&vm, &x) || !vm_pop(&vm, &u) ||
+                    !vm_pop(&vm, &slot)) return -1;
+
+                index = vm_to_int(&slot);
+                if (index >= 0 && index < VM_TEX_SLOTS && vm_tex_ready[index])
+                {
+                    graphics_begin();
+                    fb_draw_tex_column_w(vm_to_int(&x), vm_to_int(&y),
+                                         vm_to_int(&w), vm_to_int(&h),
+                                         vm_tex_pixels[index],
+                                         vm_to_int(&u), vm_to_int(&shade));
+                }
+                break;
+            }
+
             case OP_DRAW_WINDOW:
             {
                 VmValue title;
@@ -3511,6 +4229,13 @@ int nwo_execute(
                 do
                 {
                     key = keyboard_getkey();
+                    if (vm_cancel_enabled && key == 3)
+                    {
+                        vm_cancel_requested = 1;
+                        vm.running = 0;
+                        vm.result = -2;
+                        return -2;
+                    }
                 }
                 while (key != vm_to_int(&filter));
 

@@ -21,6 +21,8 @@ void fs_load(void)
 {
     unsigned int count;
 
+    fs_view_reset();
+
     for (int i = 0; i < fs_dir_cap; i++)
         fs_entry_clear(i);
 

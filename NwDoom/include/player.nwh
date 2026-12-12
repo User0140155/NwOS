@@ -1,0 +1,6 @@
+#def NWDOOM_PLAYER_NWH
+
+0A player_reset();
+0A player_update(1A key);
+
+#end

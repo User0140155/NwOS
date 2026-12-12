@@ -38,7 +38,7 @@ int fs_prepare_rootfs_path(
     const char *p = path;
     const char *end = last_slash ? last_slash : path;
 
-    int parent = 0;
+    int parent = fs_view_root;
 
     while (p < end)
     {
@@ -69,7 +69,8 @@ int fs_prepare_rootfs_path(
                 directory[i].parent == (uint16_t)parent &&
                 strcmp(directory[i].name, part) == 0)
             {
-                if (directory[i].type != FS_TYPE_DIR)
+                if (directory[i].type != FS_TYPE_DIR ||
+                    fs_entry_hidden(i))
                     return -1;
 
                 child = i;

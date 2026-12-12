@@ -1,0 +1,92 @@
+#include <nwc.h>
+
+/* cmatrix for NwOS - a small NwC port of the classic raining code screen.
+ * ESC quits.  The graphical NWO canvas is 1280x720, so a 10x16 cell grid
+ * gives 120 columns and 45 rows. */
+
+0A main() {
+    1A cols = 120;
+    1A rows = 45;
+    1A cell_w = 10;
+    1A cell_h = 16;
+    1A head[120];
+    1A speed[120];
+    1A length[120];
+    1A i = 0;
+    1A k = 0;
+    1A y = 0;
+    1A key = 0;
+    1A frame = 0;
+    1A seed = 7331;
+    1A shade = 0;
+
+    i = 0;
+    while (i < cols) {
+        seed = (seed * 89 + 47) % 65521;
+        head[i] = 0 - (seed % rows);
+        seed = (seed * 89 + 47) % 65521;
+        speed[i] = 1 + (seed % 3);
+        seed = (seed * 89 + 47) % 65521;
+        length[i] = 5 + (seed % 15);
+        i = i + 1;
+    }
+
+    nw::clear();
+
+    while (key != ESC) {
+        key = nw::pollkey();
+
+        nw::clear();
+        nw::text(8, 8, 0x00F0FFF0, "cmatrix - ESC to quit");
+
+        i = 0;
+        while (i < cols) {
+            head[i] = head[i] + speed[i];
+
+            if (head[i] - length[i] > rows) {
+                seed = (seed * 89 + 47) % 65521;
+                head[i] = 0 - (seed % 12);
+                seed = (seed * 89 + 47) % 65521;
+                speed[i] = 1 + (seed % 3);
+                seed = (seed * 89 + 47) % 65521;
+                length[i] = 5 + (seed % 15);
+            }
+
+            k = 0;
+            while (k < length[i]) {
+                y = head[i] - k;
+
+                if (y >= 0 && y < rows) {
+                    shade = 0x00087020;
+
+                    if (k == 0) {
+                        shade = 0x00E8FFF0;
+                    } else if (k < 3) {
+                        shade = 0x0040FF70;
+                    } else if (k < 8) {
+                        shade = 0x0018C040;
+                    }
+
+                    nw::text(i * cell_w, y * cell_h, shade, "0");
+                }
+
+                k = k + 1;
+            }
+
+            i = i + 1;
+        }
+
+        frame = frame + 1;
+        if (frame > 100) {
+            frame = 0;
+            nw::text(8, 24, 0x0030C050, "NwOS matrix");
+        }
+
+        nw::flush();
+        sleep(45);
+    }
+
+    nw::clear();
+    nw::flush();
+    return 0;
+}

@@ -2,8 +2,7 @@
 
 #define PMM_PAGE_SHIFT       12u
 #define PMM_PAGE_SIZE        (1ull << PMM_PAGE_SHIFT)
-/* The bootstrap identity map covers 4 TiB (eight PML4 entries). */
-#define PMM_PHYS_LIMIT       0x40000000000ull
+#define PMM_PHYS_LIMIT       0x8000000000ull
 #define PMM_DMA32_LIMIT      0x100000000ull
 #define PMM_DMA16_LIMIT      0x01000000ull
 #define PMM_PAGE_COUNT       (PMM_PHYS_LIMIT >> PMM_PAGE_SHIFT)

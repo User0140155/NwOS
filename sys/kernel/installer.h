@@ -1,6 +1,8 @@
 #ifndef INSTALLER_H
 #define INSTALLER_H
 
+#include "i18n.h"
+
 typedef struct
 {
     char user[32];
@@ -8,6 +10,7 @@ typedef struct
     char root_salt[17];
     char root_hash[65];
     char invite[28];
+    char lang[UI_LANG_MAX];
     int shell_mode;
     int setup_complete;
     int require_login;

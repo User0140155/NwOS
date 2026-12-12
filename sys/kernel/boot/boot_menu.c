@@ -15,22 +15,24 @@ int boot_menu(int has_installed)
     static const char* items_inst[] = {
         "Boot installed " OS_NAME,
         "Live mode (runs in RAM, disks are not modified)",
-        "Installer (use unallocated MBR space; existing partitions preserved)"
+        "Installer (use unallocated MBR space; existing partitions preserved)",
+        "Install from scratch (manual setup, no preconfigured configs)"
     };
     static const char* items_new[] = {
         "Live mode (runs in RAM, disks are not modified)",
-        "Installer (use unallocated MBR space; existing partitions preserved)"
+        "Installer (use unallocated MBR space; existing partitions preserved)",
+        "Install from scratch (manual setup, no preconfigured configs)"
     };
     static const int acts_inst[] = {
-        BOOT_ACTION_SYSTEM, BOOT_ACTION_LIVE, BOOT_ACTION_SETUP
+        BOOT_ACTION_SYSTEM, BOOT_ACTION_LIVE, BOOT_ACTION_SETUP, BOOT_ACTION_SCRATCH
     };
     static const int acts_new[] = {
-        BOOT_ACTION_LIVE, BOOT_ACTION_SETUP
+        BOOT_ACTION_LIVE, BOOT_ACTION_SETUP, BOOT_ACTION_SCRATCH
     };
 
     const char** items = has_installed ? items_inst : items_new;
     const int*   acts  = has_installed ? acts_inst  : acts_new;
-    int count = has_installed ? 3 : 2;
+    int count = has_installed ? 4 : 3;
     int sel   = 0;
 
     int w = 600;

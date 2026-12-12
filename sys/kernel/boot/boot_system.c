@@ -1,5 +1,6 @@
 #define NWOS_INCLUDE_LOGONWOS_H
 #include "nwos_internal.h"
+#include "utf8.h"
 #include "audio/audio.h"
 #include "../../../include/kernelpanic.h"
 
@@ -8,10 +9,13 @@ static void boot_splash(void);
 
 static int boot_text_width(const char* text)
 {
-    int length = 0;
-    while (text[length] != '\0')
-        ++length;
-    return length * 8;
+    const char* cursor = text;
+    uint32_t codepoint = 0;
+    int cells = 0;
+
+    while (utf8_next(&cursor, &codepoint))
+        ++cells;
+    return cells * 8;
 }
 
 static void boot_splash(void)
@@ -40,7 +44,7 @@ static void boot_splash(void)
     fb_draw_image(logo_x, logo_y, LogoNwOS, LOGO_NWOS_WIDTH, LOGO_NWOS_HEIGHT);
 
     const char* title = OS_NAME " " OS_VERSION_STR;
-    const char* subtitle = "Starting the system...";
+    const char* subtitle = ui_str(UI_BOOT_STARTING);
 
     fb_draw_text((width - boot_text_width(title)) / 2,
                  logo_y + LOGO_NWOS_HEIGHT + 48, title, COLOR_WHITE);
@@ -80,10 +84,10 @@ void boot_system(void)
     }
 
     settings_load();
-    print("Starting " OS_NAME "...\n");
+    print(ui_str(UI_BOOT_STARTING_OS));
     sleep(500);
-    print_success("Kernel Started!\n");
-    print("Clearing..\n");
+    print_success(ui_str(UI_BOOT_KERNEL_STARTED));
+    print(ui_str(UI_BOOT_CLEARING));
 
     sleep(1500);
 
@@ -97,16 +101,18 @@ void boot_system(void)
     clear();
 
     print("================================\n");
-    print("        Welcome to " OS_NAME " " OS_VERSION_STR "\n");
+    print("        ");
+    print(ui_str(UI_WELCOME));
+    print(" " OS_NAME " " OS_VERSION_STR "\n");
     print("================================\n\n");
     set_color(TERM_COLOR_LIGHT_GREEN);
     print("copyright (c) User0140155 2026\n\n");
     set_color(TERM_COLOR_LIGHT_GRAY);
     print("Github: https://github.com/User0140155/NwOS"); print("\n");
-    print("Alt + R to shutdown\n");
-    print("Type 'help' for commands.\n\n");
+    print(ui_str(UI_SHUTDOWN_HINT));
+    print(ui_str(UI_TYPE_HELP));
     set_color(TERM_COLOR_GREEN);
-    print("================");
+    print("\n================");
     set_color(TERM_COLOR_BLUE);
     print("================\n");
     set_color(TERM_COLOR_LIGHT_GRAY);

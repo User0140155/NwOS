@@ -1,0 +1,37 @@
+#include <nwc.h>
+
+/* NwDoom weapon module: a double-barrel shotgun always visible at the
+ * bottom of the screen, with recoil and muzzle flash while firing. */
+
+0A weapon_draw() {
+    global shot;
+    1A recoil = 0;
+    1A y = 0;
+
+    if (shot > 0) { recoil = (6 - shot) * 3; }
+    if (recoil < 0) { recoil = 0; }
+    y = 530 + recoil;
+
+    /* Stock and receiver. */
+    nw::rect(506, y + 74, 268, 116, 0x00201410);
+    nw::rect(532, y + 54, 216, 100, 0x00342A1C);
+    nw::rect(596, y + 100, 88, 36, 0x0028262A);
+
+    /* Two steel barrels. */
+    nw::rect(600, y, 34, 112, 0x00505860);
+    nw::rect(646, y, 34, 112, 0x00444C54);
+    nw::rect(600, y, 34, 8, 0x00707880);
+    nw::rect(646, y, 8, 8, 0x00707880);
+
+    /* Pump and hands. */
+    nw::rect(612, y + 112, 56, 20, 0x00483020);
+    nw::rect(492, y + 122, 76, 58, 0x00B88460);
+    nw::rect(712, y + 122, 76, 58, 0x00C89470);
+
+    /* Muzzle flash for the first frames of the blast. */
+    if (shot >= 4) {
+        nw::rect(590, y - 26, 100, 28, 0x00FFD050);
+        nw::tri(640, y - 66, 596, y - 8, 684, y - 8, 0x00FF9020);
+        nw::tri(640, y - 42, 620, y + 6, 660, y + 6, 0x00FFFFB0);
+    }
+}

@@ -3,7 +3,6 @@
 
 #include <stdint.h>
 
-/* Existing NwOS key values are kept unchanged for source compatibility. */
 #define KEY_NONE       0
 #define KEY_ESC        255
 #define KEY_ENTER      256
@@ -21,7 +20,6 @@
 #define KEY_NUMPAD_2   266
 #define KEY_F7         267
 
-/* Additional non-ASCII keys. */
 #define KEY_F1         268
 #define KEY_F2         269
 #define KEY_F3         270
@@ -53,8 +51,6 @@
 #define KEY_NUMPAD_MINUS 296
 #define KEY_NUMPAD_MULTIPLY 297
 #define KEY_NUMPAD_DIVIDE 298
-
-/* Modifier bits returned by keyboard_get_modifiers(). */
 #define KEY_MOD_LCTRL  (1u << 0)
 #define KEY_MOD_LSHIFT (1u << 1)
 #define KEY_MOD_LALT   (1u << 2)
@@ -66,24 +62,13 @@
 
 void keyboard_init(void);
 
-/* Compatibility API used by the existing shell, menus and applications. */
-int keyboard_getkey(void);  /* blocking; returns a key-down event */
-int keyboard_pollkey(void); /* non-blocking; returns KEY_NONE if no key */
+int keyboard_getkey(void);
+int keyboard_pollkey(void);
 int keyboard_take_ctrl_c(void);
-
-/* Unified input API. The native xHCI driver submits each completed
- * 8-byte HID Boot Keyboard input report here after USB enumeration.
- */
 void keyboard_usb_hid_submit_boot_report(const uint8_t report[8]);
-
-/* Current modifier state, independent of the input transport. */
 uint8_t keyboard_get_modifiers(void);
 
-/* Returns nonzero when the PS/2 polling path has seen data since init. */
 int keyboard_ps2_seen(void);
-
-/* Nonzero if the i8042 keyboard channel answered during initialization.
- * This is not proof that later key scan codes are reaching the OS. */
 int keyboard_ps2_init_responded(void);
 
 #ifdef KEYBOARD_UNIT_TEST

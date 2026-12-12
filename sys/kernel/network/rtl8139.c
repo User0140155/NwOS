@@ -158,8 +158,6 @@ int rtl8139_probe(void)
 
 int rtl8139_link_up(void)
 {
-    /* Basic driver: assume up after init; some boards have no simple link bit exposed
-       the same way. Packets will flow if cable/link is actually present. */
     return ready ? 1 : 0;
 }
 

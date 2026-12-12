@@ -1,5 +1,9 @@
 #include <nwc.h>
 
+// Calculator from '/sys/apps/calculator.nwo'
+// run this with 'calc'
+// it built-in into NwOS
+
 1A main() {
     1A num1;
     1A num2;

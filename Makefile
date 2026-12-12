@@ -1,8 +1,5 @@
 # NwOS build system - GRUB 2 (Multiboot2), BIOS/UEFI ISO, UEFI install ESP.
 # Usage: make [-j$(nproc)] [all|kernel|iso|boot-sector|clean|help]
-#
-# This Makefile does not install GRUB to the host or to a physical disk.
-# It only creates NwOS.iso and a FAT ESP image used by the NwOS installer.
 
 SHELL := /bin/bash
 .SHELLFLAGS := -eu -o pipefail -c
@@ -40,6 +37,7 @@ MMD ?= mmd
 MCOPY ?= mcopy
 
 CHECK_MULTIBOOT ?= 1
+SERIAL_DEBUG ?= 0
 REQUIRED_TOOLS := $(CLANG) $(LD_LLD) $(NASM) $(PYTHON) $(SHA256SUM) $(FILE)
 
 # GRUB modules embedded in the live ISO and in the installed-system EFI app.
@@ -61,6 +59,7 @@ KERNEL_CFLAGS := \
     -ffunction-sections \
     -fdata-sections \
     -Os \
+    -DNWOS_DEBUG_SERIAL=$(SERIAL_DEBUG) \
     -I$(ROOT)/drivers \
     -I$(ROOT)/sys/kernel \
     -I$(ROOT)/sys/net \
@@ -80,6 +79,8 @@ SOURCES_REL := \
     sys/kernel/config/settings_load.c \
     sys/kernel/config/settings_save.c \
     sys/kernel/config/shell_prompt_text.c \
+    sys/kernel/config/etc_config.c \
+    sys/kernel/i18n.c \
     sys/kernel/audio/audio.c \
     sys/kernel/audio/hda.c \
     sys/kernel/audio/ac97.c \
@@ -104,6 +105,8 @@ SOURCES_REL := \
     sys/kernel/fs/max_seq.c \
     sys/kernel/fs/prepare_rootfs_path.c \
     sys/kernel/fs/read_directory_of.c \
+    sys/kernel/fs/read_binary_path.c \
+    sys/kernel/fs/disk_api.c \
     sys/kernel/fs/read_text.c \
     sys/kernel/fs/resolve_dir_path.c \
     sys/kernel/fs/rm_one.c \
@@ -116,6 +119,7 @@ SOURCES_REL := \
     sys/kernel/games/hangman.c \
     sys/kernel/games/higher_lower.c \
     sys/kernel/games/tictactoe.c \
+    sys/kernel/hw/debug_serial.c \
     sys/kernel/hw/acpi_find_fadt.c \
     sys/kernel/hw/acpi_find_s5.c \
     sys/kernel/hw/acpi_rsdp_valid.c \
@@ -144,13 +148,16 @@ SOURCES_REL := \
     sys/kernel/security/sha256_transform.c \
     sys/kernel/shell/cd_path.c \
     sys/kernel/shell/cmd_disks.c \
+    sys/kernel/shell/cmd_hexedit.c \
     sys/kernel/shell/cmd_drive.c \
     sys/kernel/shell/cmd_nwc.c \
+    sys/kernel/shell/cmd_fs_extra.c \
     sys/kernel/shell/death_screen.c \
     sys/kernel/shell/disk_info.c \
     sys/kernel/shell/execute_single_command.c \
     sys/kernel/shell/nwc_next_token.c \
     sys/kernel/shell/nwo_from_dir.c \
+    sys/kernel/shell/python_command.c \
     sys/kernel/shell/shell_execute.c \
     sys/kernel/sysinfo/cpu_load.c \
     sys/kernel/sysinfo/cpu_name.c \
@@ -190,6 +197,7 @@ SOURCES_REL := \
     sys/kernel/network/timer.c \
     sys/kernel/network/net.c \
     sys/kernel/fb.c \
+    sys/kernel/image/img_decoder.c \
 	sys/kernel/time.c \
     sys/kernel/Apps/Games/snake.c \
     sys/kernel/memory/mem.c \
@@ -211,7 +219,12 @@ SOURCES_REL := \
     compiler/nwc_kernel.c \
     sys/kernel/package.c \
 	sys/kernel/installer.c \
-    sys/kernel/shell/cmd_link.c
+    sys/kernel/shell/cmd_link.c \
+    sys/kernel/shell/cmd_link_native.c \
+    sys/kernel/shell/cmd_convert.c \
+    sys/kernel/shell/cmd_connect.c \
+    sys/kernel/shell/cmd_watch.c \
+    sys/kernel/fs/iso9660.c
 
 # Optional local driver.
 ifneq ($(wildcard $(ROOT)/drivers/touchpad.c),)
@@ -265,6 +278,7 @@ help:
 	  '  make iso         Build NwOS.iso (GRUB BIOS + UEFI)' \
 	  '  make boot-sector Assemble build/boot.bin (auxiliary only)' \
 	  '  make clean       Remove build/ and NwOS.iso' \
+	  '  make SERIAL_DEBUG=1 ...  Mirror terminal output to COM1 for headless tests' \
 	  '' \
 	  'The installed-system ESP uses standalone GRUB x86_64-efi.' \
 	  'No GRUB installation is performed on the host or a physical disk.'

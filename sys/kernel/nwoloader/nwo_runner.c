@@ -1,6 +1,7 @@
 #include "../nwo_loader.h"
 #include "nwo_vm.h"
 #include "nwo_native.h"
+#include "nwo_runner.h"
 #include "../fb.h"
 #include "../../../include/kernelpanic.h"
 
@@ -9,7 +10,7 @@ void graphics_end(void);
 void mouse_set_bounds(int width, int height);
 void print(const char* text);
 void print_int(int number);
-void putchar_os(char c);
+void putchar_os(uint32_t c);
 
 void print_error(const char* text);
 void print_success(const char* text);
@@ -165,7 +166,27 @@ int nwo_program_is_gui(const char* filename)
 
 int nwo_default_window(const char* filename, const char* title);
 
+/* Programs launched from the GUI terminal run a nested VM. Only the outermost
+ * program may tear down the backbuffer, otherwise the suspended GUI would
+ * come back with drawing still directed at an un-presented buffer. */
+static int nwo_run_depth = 0;
+
+static void nwo_run_enter(void) { nwo_run_depth++; }
+
+static void nwo_run_leave(void)
+{
+    if (nwo_run_depth <= 0)
+        return;
+    if (--nwo_run_depth == 0)
+        graphics_end();
+}
+
 void nwo_run(const char* filename)
+{
+    nwo_run_argv(filename, 0, 0);
+}
+
+void nwo_run_argv(const char* filename, int argc, const char* const* argv)
 {
     NwoProgram program;
     int result;
@@ -179,6 +200,7 @@ void nwo_run(const char* filename)
         return;
     }
 
+    nwo_run_enter();
     nwo_security_check(filename);
 
     use_gui_canvas = nwo_program_is_gui(filename) && fb_is_available();
@@ -188,6 +210,7 @@ void nwo_run(const char* filename)
     if (use_gui_canvas) {
         if (!fb_set_canvas_mode(1280, 720)) {
             print_error("GUI: logical 1280x720 canvas is unavailable.\n");
+            nwo_run_leave();
             return;
         }
         mouse_set_bounds((int)fb_get_width(), (int)fb_get_height());
@@ -197,6 +220,7 @@ void nwo_run(const char* filename)
     {
         /* Run GUI program inside its own window while keeping caller context. */
         int rc = nwo_default_window(filename, filename);
+        nwo_run_leave();   /* restore terminal drawing before touching canvas */
         fb_set_canvas_mode(saved_canvas_width, saved_canvas_height);
         fb_clear(0x000000);
         mouse_set_bounds((int)fb_get_width(), (int)fb_get_height());
@@ -204,21 +228,22 @@ void nwo_run(const char* filename)
         return;
     }
 
+    if (nwo_native_try_run(filename, argc, argv))
+    {
+        nwo_run_leave();
+        return;
+    }
+
     print("NWO: loading ");
     print(filename);
     print("...\n");
-
-    if (nwo_native_try_run(filename))
-    {
-        graphics_end();
-        return;
-    }
 
     if (!nwo_load(filename, &program))
     {
         print_error("Cannot load NWO program: ");
         print(nwo_load_error());
         putchar_os('\n');
+        nwo_run_leave();
         return;
     }
 
@@ -227,7 +252,7 @@ void nwo_run(const char* filename)
     result = nwo_execute(&program);
 
     nwo_unload(&program);
-    graphics_end();
+    nwo_run_leave();
     if (use_gui_canvas) {
         fb_set_canvas_mode(saved_canvas_width, saved_canvas_height);
         fb_clear(0x000000);
@@ -248,13 +273,26 @@ void nwo_run(const char* filename)
 
 int nwo_run_console(const char* filename)
 {
+    return nwo_run_console_argv(filename, 0, 0);
+}
+
+int nwo_run_console_argv(const char* filename, int argc,
+                         const char* const* argv)
+{
     NwoProgram program;
     int result;
 
     if (filename == 0 || filename[0] == '\0')
         return -1;
 
+    nwo_run_enter();
     nwo_security_check(filename);
+
+    if (nwo_native_try_run(filename, argc, argv))
+    {
+        nwo_run_leave();
+        return 1;
+    }
 
     print("NWO: loading ");
     print(filename);
@@ -265,12 +303,14 @@ int nwo_run_console(const char* filename)
         print_error("Cannot load NWO program: ");
         print(nwo_load_error());
         putchar_os('\n');
+        nwo_run_leave();
         return -1;
     }
 
     print("NWO: executing (Ctrl+C stops)...\n\n");
     result = nwo_execute(&program);
     nwo_unload(&program);
+    nwo_run_leave();
     return result;
 }
 
@@ -294,15 +334,20 @@ int nwo_run_in_window(const char* filename, int x, int y, int w, int h)
         return nwo_run_console(filename);
 
     is_gui = nwo_program_is_gui(filename);
+    nwo_run_enter();
     if (is_gui)
     {
         /* GUI-spawn programs manage their own window/widgets. */
         if (!nwo_load(filename, &program))
+        {
+            nwo_run_leave();
             return -1;
+        }
         nwo_vm_cancel_begin();
         result = nwo_execute(&program);
         nwo_unload(&program);
         nwo_vm_cancel_end();
+        nwo_run_leave();
         return result;
     }
 
@@ -315,7 +360,10 @@ int nwo_run_in_window(const char* filename, int x, int y, int w, int h)
     fb_draw_window(x, y, w, h, 0x002BA3E6, filename);
 
     if (!fb_subsurface_begin(cx, cy, cw, ch))
+    {
+        nwo_run_leave();
         return -1;
+    }
 
     nwo_vm_window_begin(cx, cy, cw, ch);
     nwo_vm_cancel_begin();
@@ -327,6 +375,7 @@ int nwo_run_in_window(const char* filename, int x, int y, int w, int h)
         fb_subsurface_end();
         fb_draw_text(x + 20, y + 46, "Cannot load NWO program.", 0x00FF8F8F);
         fb_draw_text(x + 20, y + 66, nwo_load_error(), 0x00EAF6FF);
+        nwo_run_leave();
         return -1;
     }
 
@@ -341,6 +390,7 @@ int nwo_run_in_window(const char* filename, int x, int y, int w, int h)
     if (cancelled)
         fb_draw_text(cx + 12, cy + 12, "Stopped by Ctrl+C.", 0x00FFD07A);
 
+    nwo_run_leave();
     return result;
 }
 

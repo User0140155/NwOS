@@ -104,5 +104,37 @@
 <p>Output is default calculator</p>
 <p>It asks for first num, second, and operating, checking char operation_calc, and outputs result</p>
 
+<h2>/etc config files (3A / nw::etc)</h2>
+<p>NwC can create and use configuration files in <code>/etc/</code> (useful for app settings that the user can edit manually).</p>
+<pre><code>#include &lt;nwc.h&gt;
+1A main() {
+    // Create/select an /etc config directory for your program
+    3A new_etc = nw::etc("/etc/program/");
+
+    // Create a config file inside that /etc folder
+    3A filenew = "background" -> new_etc;
+
+    // Write config text (user can edit /etc/program/background later)
+    filenew.write("color=#600000\n");
+
+    // Read it back
+    str content = filenew.read();
+    nw::out &lt;&lt; content;
+
+    return 0;
+}</code></pre>
+
+<ul>
+    <li><code>3A name = nw::etc("/etc/program/");</code> - selects an etc directory (and ensures it exists).</li>
+    <li><code>3A filenew = "background" -> new_etc;</code> - creates/selects a file named <code>background</code> inside that etc directory.</li>
+    <li><code>filenew.write("...");</code> - writes text to the file.</li>
+    <li><code>filenew.read()</code> - reads file text.</li>
+</ul>
+
+<div class="box note">
+    <span class="box-title">Tip</span>
+    <p>Store user-editable settings in <code>/etc/&lt;program&gt;/</code> so they can be changed without recompiling the app.</p>
+</div>
+
 <h2>See also</h2>
 <p>The NwC section on the <a href="../index.html#nwc">main page</a> and the <a href="https://github.com/User0140155/NwOS/">source code on GitHub</a>.</p>

@@ -1,0 +1,5 @@
+#def NWDOOM_WEAPON_NWH
+
+0A weapon_draw();
+
+#end

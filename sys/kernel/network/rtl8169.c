@@ -78,7 +78,6 @@ static int try_probe_ids(pci_dev_t *out)
         if (pci_find(0x10EC, ids[i], out))
             return 1;
     }
-    /* fallback: scan Realtek network controllers that look like 816x/8136 */
     pci_dev_t list[64];
     int n = pci_scan(list, 64);
     for (int i = 0; i < n; i++) {
@@ -109,22 +108,19 @@ int rtl8169_probe(void)
     if (!pci_enable_mem_busmaster(&dev))
         return -2;
 
-    /* Prefer BAR2 then BAR1 then BAR0 depending on device */
     if (!pci_get_mmio_bar(&dev, 2, &bar, &is64) || bar == 0)
         if (!pci_get_mmio_bar(&dev, 1, &bar, &is64) || bar == 0)
             if (!pci_get_mmio_bar(&dev, 0, &bar, &is64) || bar == 0)
                 return -3;
 
     if (bar >= 0x100000000ull)
-        return -4; /* identity map assumptions */
+        return -4;
 
     mmio = (volatile unsigned char *)(uintptr_t)bar;
     mmu_mark_mmio_uncached(bar, 0x1000);
 
-    /* Unlock config registers */
     wr8(REG_CFG9346, 0xC0);
 
-    /* Reset */
     wr8(REG_CMD, CMD_RST);
     {
         unsigned long long t = timer_ms();
@@ -136,7 +132,6 @@ int rtl8169_probe(void)
 
     for (int i = 0; i < 6; i++) mac[i] = rd8(REG_MAC0 + (unsigned int)i);
 
-    /* Allocate DMA rings/bufs */
     size_t rx_ring_bytes = sizeof(rtl_desc_t) * RX_DESC_COUNT;
     size_t tx_ring_bytes = sizeof(rtl_desc_t) * TX_DESC_COUNT;
     size_t total = rx_ring_bytes + tx_ring_bytes + RX_DESC_COUNT * RX_BUF_SIZE + TX_DESC_COUNT * TX_BUF_SIZE + 256;

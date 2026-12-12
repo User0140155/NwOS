@@ -26,6 +26,7 @@ net
 lspci 
 nwocheck <file>
 hexview <file>
+hexedit <file>
 rm <file>
 edit <file> 
 rm -r <file>
@@ -46,5 +47,6 @@ uname -p
 nwc <file.nw> [...] -o <file.nwo>
 nwc -h <file.nwh> [...] -o <file.set>
 link <file.set> [...] <file.nw> [...] -o <file.nwo>
+link <file.o> [...] -o <file.nwo|file.elf>
 listen <file>.wav 
 vibelisten <file>.wav

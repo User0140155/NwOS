@@ -1,0 +1,28 @@
+#include <nwc.h>
+
+/* NwDoom texture module.
+ * Slots: 0 = floor, 1 = grass, 2 = optional wall texture.
+ * Put your own .png/.jpg files into NwDoom/textures/ and rebuild the rootfs.
+ */
+
+0A textures_init() {
+    global tex_ok;
+    1A i = 0;
+
+    while (i < 4) {
+        tex_ok[i] = 0;
+        i = i + 1;
+    }
+
+    tex_ok[0] = nw::texload("/sys/doom/floor.png", 0);
+    tex_ok[1] = nw::texload("/sys/doom/grass.png", 1);
+    /* Optional: create wall.png yourself if you want textured walls. */
+    tex_ok[2] = nw::texload("/sys/doom/wall.png", 2);
+}
+
+1A textures_ok(1A slot) {
+    global tex_ok;
+
+    if (slot < 0 || slot > 3) { return 0; }
+    return tex_ok[slot];
+}

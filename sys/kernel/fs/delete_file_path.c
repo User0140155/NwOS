@@ -81,20 +81,29 @@ int fs_delete_file_path(const char* path)
 
 int fs_run_nwo_path(const char* path)
 {
+    return fs_run_nwo_path_args(path, 0, 0);
+}
+
+int fs_run_nwo_path_args(const char* path, int argc,
+                         const char* const* argv)
+{
     char dir_path[256];
     char leaf[MAX_FILENAME];
+    char absolute[256];
     uint16_t saved_dir;
     int parent;
     int index;
+    int length;
 
     if (!fs_split_file_path(path, dir_path, sizeof(dir_path), leaf))
         return 0;
+
+    saved_dir = current_dir;
 
     parent = fs_resolve_dir_path(dir_path);
     if (parent < 0)
         return 0;
 
-    saved_dir = current_dir;
     current_dir = (uint16_t)parent;
     index = fs_find(leaf);
 
@@ -104,7 +113,32 @@ int fs_run_nwo_path(const char* path)
         return 0;
     }
 
-    nwo_run(leaf);
+    /* Build an absolute path so the program can be loaded after the caller's
+     * working directory has been restored. Native programs expect to inherit
+     * the shell's current directory, not the directory of their executable. */
+    const char* parent_path = fs_current_path();
+
+    length = 0;
+    while (parent_path[length] != '\0' && length < (int)sizeof(absolute) - 1)
+    {
+        absolute[length] = parent_path[length];
+        length++;
+    }
+
+    if (length == 0 || absolute[length - 1] != '/')
+    {
+        if (length < (int)sizeof(absolute) - 1)
+            absolute[length++] = '/';
+    }
+
+    for (int i = 0; leaf[i] != '\0' && length < (int)sizeof(absolute) - 1; i++)
+        absolute[length++] = leaf[i];
+
+    absolute[length] = '\0';
+
+    current_dir = saved_dir;
+
+    nwo_run_argv(absolute, argc, argv);
     current_dir = saved_dir;
 
     return 1;

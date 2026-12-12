@@ -8,6 +8,7 @@ void installer_profile_take(installer_profile_snapshot_t* snapshot)
     cfg_strcpy(snapshot->root_salt, cfg_root_salt, sizeof(snapshot->root_salt));
     cfg_strcpy(snapshot->root_hash, cfg_root_hash, sizeof(snapshot->root_hash));
     cfg_strcpy(snapshot->invite, invite_user, sizeof(snapshot->invite));
+    cfg_strcpy(snapshot->lang, cfg_lang, sizeof(snapshot->lang));
     snapshot->shell_mode = shell_p;
     snapshot->setup_complete = cfg_setup_complete;
     snapshot->require_login = cfg_require_login;
@@ -21,6 +22,7 @@ void installer_profile_restore(installer_profile_snapshot_t* snapshot)
     cfg_strcpy(cfg_root_salt, snapshot->root_salt, sizeof(cfg_root_salt));
     cfg_strcpy(cfg_root_hash, snapshot->root_hash, sizeof(cfg_root_hash));
     cfg_strcpy(invite_user, snapshot->invite, sizeof(invite_user));
+    cfg_strcpy(cfg_lang, snapshot->lang, sizeof(cfg_lang));
     shell_p = snapshot->shell_mode;
     cfg_setup_complete = snapshot->setup_complete;
     cfg_require_login = snapshot->require_login;
@@ -73,6 +75,9 @@ int installer_verify_saved_account(void)
     if (!cfg_find_key(buffer, "require_login", value, sizeof(value)) ||
         ((strcmp(value, "1") == 0) != (cfg_require_login != 0)))
         goto done;
+    if (!cfg_find_key(buffer, "lang", value, sizeof(value)) ||
+        strcmp(value, cfg_lang) != 0)
+        goto done;
 
     ok = 1;
 done:
@@ -82,29 +87,26 @@ done:
     return ok;
 }
 
+int installer_scratch_install(void);
+
 void cmd_install(void)
 {
-    if (root_password_is_set() &&
-        !cmd_sudo &&
-        !authenticate_root_password())
+    /* From-scratch mode has its own manual install flow (no GUI wizard). */
+    if (nw_install_from_scratch)
     {
+        if (installer_scratch_install())
+        {
+            installer_completed = 1;
+            installer_cancelled = 0;
+        }
+        else
+        {
+            installer_cancelled = 1;
+        }
         return;
     }
-    installer_cancelled = 0;
-    installer_completed = 0;
 
-    installer();
-
-    if (installer_completed)
-    {
-        int status = fs_load_status();
-        if (status == 1)
-            print_success("Installation verified and detected.\n");
-        else
-            print_error("Install finished, but the boot scan cannot detect the new filesystem.\n");
-    }
-    else if (installer_cancelled)
-    {
-        print("Installation cancelled. The system keeps running.\n");
-    }
+    /* install command is disabled in normal (installed/live) mode */
+    print_error("install is only available in 'Install from scratch' boot mode.\n");
+    print_error("Reboot and choose 'Install from scratch' from the boot menu.\n");
 }

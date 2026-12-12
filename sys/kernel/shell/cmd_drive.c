@@ -68,9 +68,11 @@ void cmd_drive(const char* args)
 
     if (idx == fs_current_drive)
     {
+        fs_view_reset();
+        current_dir = 0;
         print_success("Already on that disk (");
         putchar_os(fs_get_drive_letter());
-        print(").\n");
+        print("); switched to its root view.\n");
         return;
     }
 

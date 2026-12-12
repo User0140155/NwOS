@@ -47,15 +47,15 @@ static void dlg_frame(const char* title, const char* message, const char* value,
         fb_draw_frame(x + 20, y + 72, w - 40, 32, 0x007FA9C4);
         fb_draw_text(x + 28, y + 83, value ? value : "", 0x000E3A5C);
         fb_draw_rect(x + 28 + dlg_len(value) * 8, y + 80, 7, 14, 0x002BA3E6);
-        fb_draw_text(x + 22, y + 128, "Enter = OK    Esc = Cancel", 0x004F7896);
+        fb_draw_text(x + 22, y + 128, ui_str(UI_DLG_OK), 0x004F7896);
     }
     else
     {
         fb_draw_rect(x + 292, y + 116, 88, 30, yes_hot ? 0x009FD8F6 : 0x00D6E8F4);
-        fb_draw_text(x + 324, y + 126, "Yes", 0x000E3A5C);
+        fb_draw_text(x + 324, y + 126, ui_str(UI_DLG_YES), 0x000E3A5C);
         fb_draw_rect(x + 392, y + 116, 88, 30, no_hot ? 0x009FD8F6 : 0x00D6E8F4);
-        fb_draw_text(x + 424, y + 126, "No", 0x000E3A5C);
-        fb_draw_text(x + 22, y + 128, "Y / Enter = Yes    N / Esc = No", 0x004F7896);
+        fb_draw_text(x + 424, y + 126, ui_str(UI_DLG_NO), 0x000E3A5C);
+        fb_draw_text(x + 22, y + 128, ui_str(UI_DLG_YESNO), 0x004F7896);
     }
 
     fb_present();
@@ -72,7 +72,7 @@ const char* nwf_dialog_input(const char* prompt, const char* initial)
 
     while (1)
     {
-        dlg_frame(prompt ? prompt : "Input", "Enter a name:", dialog_value,
+        dlg_frame(prompt ? prompt : ui_str(UI_DLG_INPUT), ui_str(UI_DLG_ENTER_NAME), dialog_value,
                   0, 0, 0);
         int key = keyboard_getkey();
 
@@ -108,7 +108,7 @@ int nwf_dialog_confirm(const char* message)
         int yes_hot = (mx >= 682 && mx <= 770 && my >= 366 && my <= 396);
         int no_hot = (mx >= 782 && mx <= 870 && my >= 366 && my <= 396);
 
-        dlg_frame("Confirm", message, "", 1, yes_hot, no_hot);
+        dlg_frame(ui_str(UI_DLG_CONFIRM), message, "", 1, yes_hot, no_hot);
 
         if (btn == 1 && last_btn == 0)
         {
@@ -166,7 +166,7 @@ static void dlg_info_frame(const char* title, const char* line1, const char* lin
     fb_draw_window(x, y, w, h, 0x002BA3E6, title);
     if (line1 && line1[0]) fb_draw_text(x + 22, y + 46, line1, 0x001A3348);
     if (line2 && line2[0]) fb_draw_text(x + 22, y + 70, line2, 0x004F7896);
-    fb_draw_text(x + 22, y + 128, "Enter / Esc = Close", 0x004F7896);
+    fb_draw_text(x + 22, y + 128, ui_str(UI_DLG_CLOSE), 0x004F7896);
     fb_present();
     fb_draw_cursor(mouse_x(), mouse_y());
 }
@@ -208,10 +208,10 @@ void nwf_fs_props(int index)
     }
 
     dlg_copy(line1, name ? name : "?", sizeof(line1));
-    dlg_append(line2, &p, type == 1 ? "Folder" : "File");
+    dlg_append(line2, &p, type == 1 ? ui_str(UI_DLG_FOLDER) : ui_str(UI_DLG_FILE));
     dlg_append(line2, &p, "    ");
     dlg_append_uint(line2, &p, size);
-    dlg_append(line2, &p, " bytes");
+    dlg_append(line2, &p, ui_str(UI_DLG_BYTES));
 
-    nwf_dialog_info("Properties", line1, line2);
+    nwf_dialog_info(ui_str(UI_DLG_PROPERTIES), line1, line2);
 }

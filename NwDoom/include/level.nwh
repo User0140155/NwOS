@@ -1,0 +1,7 @@
+#def NWDOOM_LEVEL_NWH
+
+0A level_init();
+1A level_wall(1A mx, 1A my);
+1A level_clear(1A x0, 1A y0, 1A x1, 1A y1);
+
+#end

@@ -14,10 +14,11 @@ typedef unsigned int       u32;
 typedef unsigned long long u64;
 
 void print(const char* text);
-void putchar_os(char c);
+void putchar_os(uint32_t c);
 void print_int(int number);
 void print_error(const char* text);
 void print_success(const char* text);
+int strncmp(const char* a, const char* b, int n);
 
 static const nic_driver_t *nic = 0;
 
@@ -122,6 +123,7 @@ static void print_ms(u64 us)
 
 
 static void net_poll(void);
+static void handle_tcp(const u8* ip, const u8* pl, u32 pn, u32 src);
 
 static int eth_send(const u8* dmac, u16 type, const u8* payload, u32 len)
 {
@@ -425,6 +427,8 @@ static void handle_ip(const u8* p, u32 len, const u8* smac)
         handle_icmp(p, p + ihl, tot - ihl, src, smac);
     else if (p[9] == 17)
         handle_udp(p + ihl, tot - ihl);
+    else if (p[9] == 6)
+        handle_tcp(p, p + ihl, tot - ihl, src);
 }
 
 static void handle_frame(const u8* f, u32 len)
@@ -634,6 +638,288 @@ static int dns_resolve(const char* name, u32* ip_out)
     }
 
     return -2;
+}
+
+/* ---- Minimal TCP (one active outgoing connection) ----
+ * Enough for HTTP/1.0 GET. No sockets, retransmit queue or window
+ * management: payload is ACKed as soon as it is copied into tcp_rx.
+ */
+
+#define TCP_RX_MAX      8192
+#define TCP_MSS         1200
+
+enum { TCP_CLOSED = 0, TCP_SYN_SENT = 1, TCP_ESTABLISHED = 2 };
+
+static u8  tcpb[20 + TCP_MSS];
+static u8  tcp_rx[TCP_RX_MAX];
+static u32 tcp_rx_len = 0;
+static int tcp_state = TCP_CLOSED;
+static u32 tcp_rip = 0;
+static u16 tcp_lport = 0, tcp_rport = 0;
+static u32 tcp_snd_una = 0, tcp_snd_nxt = 0, tcp_rcv_nxt = 0;
+static int tcp_closed_by_peer = 0, tcp_reset = 0;
+
+static u16 tcp_chksum(u32 src, u32 dst, const u8* seg, u32 len)
+{
+    /* Pseudo-header must be transmitted/ summed byte-for-byte in network
+     * order. Building a u32 host-word here silently swapped its bytes. */
+    u8 pseudo[12];
+    const u8* p;
+    u32 sum = 0;
+
+    pseudo[0]  = (u8)(src >> 24);
+    pseudo[1]  = (u8)(src >> 16);
+    pseudo[2]  = (u8)(src >> 8);
+    pseudo[3]  = (u8)src;
+    pseudo[4]  = (u8)(dst >> 24);
+    pseudo[5]  = (u8)(dst >> 16);
+    pseudo[6]  = (u8)(dst >> 8);
+    pseudo[7]  = (u8)dst;
+    pseudo[8]  = 0;
+    pseudo[9]  = 6;                     /* TCP */
+    pseudo[10] = (u8)(len >> 8);
+    pseudo[11] = (u8)len;
+
+    p = pseudo;
+    for (u32 i = 0; i < 12; i += 2)
+        sum += (u32)(((u32)p[i] << 8) | p[i + 1]);
+
+    p = seg;
+    for (u32 i = 0; i < len; i += 2)
+    {
+        u16 w = (u16)(((u32)p[i] << 8) |
+                      (i + 1 < len ? (u32)p[i + 1] : 0u));
+        sum += w;
+    }
+
+    while (sum >> 16)
+        sum = (sum & 0xFFFF) + (sum >> 16);
+
+    return (u16)(~sum & 0xFFFF);
+}
+
+/* flags: bit 0 FIN, 1 SYN, 2 RST, 3 PSH, 4 ACK */
+#define TCP_FIN 0x01
+#define TCP_SYN 0x02
+#define TCP_RST 0x04
+#define TCP_PSH 0x08
+#define TCP_ACK 0x10
+
+static int tcp_send_seg(u8 flags, const u8* data, u32 len)
+{
+    if (len > TCP_MSS)
+        return -1;
+
+    n_zero(tcpb, 20);
+    wr16(tcpb, tcp_lport);
+    wr16(tcpb + 2, tcp_rport);
+    wr32(tcpb + 4, tcp_snd_nxt);
+    /* ACK field acknowledges the peer's sequence space, not our own. */
+    wr32(tcpb + 8, tcp_rcv_nxt);
+    tcpb[12] = 0x50;                    /* 20-byte header */
+    tcpb[13] = flags;
+    wr16(tcpb + 14, TCP_RX_MAX);
+    wr16(tcpb + 16, 0);
+    wr16(tcpb + 18, 0);
+
+    if (len)
+        n_copy(tcpb + 20, data, len);
+
+    wr16(tcpb + 16, tcp_chksum(my_ip, tcp_rip, tcpb, 20 + len));
+    return ip_send(tcp_rip, 6, tcpb, 20 + len);
+}
+
+static void tcp_send_ack(void)
+{
+    tcp_send_seg(TCP_ACK, 0, 0);
+}
+
+static void handle_tcp(const u8* ip, const u8* pl, u32 pn, u32 src)
+{
+    (void)ip;
+
+    if (tcp_state == TCP_CLOSED || pn < 20)
+        return;
+
+    u32 off = (u32)(pl[12] >> 4) * 4;
+
+    if (off < 20 || off > pn)
+        return;
+
+    u16 sport = rd16(pl);
+    u16 dport = rd16(pl + 2);
+
+    if (src != tcp_rip || sport != tcp_rport || dport != tcp_lport)
+        return;
+
+    if (pl[13] & TCP_RST)
+    {
+        tcp_reset = 1;
+        return;
+    }
+
+    u32 seq = rd32(pl + 4);
+    u32 ack = rd32(pl + 8);
+    u8  flags = pl[13];
+
+    if (tcp_chksum(src, my_ip, pl, pn) != 0)
+        return;
+
+    if ((flags & TCP_ACK) && tcp_snd_una < ack)
+        tcp_snd_una = ack;
+
+    if ((flags & TCP_SYN) && tcp_state == TCP_SYN_SENT)
+    {
+        tcp_rcv_nxt = seq + 1;
+        tcp_snd_una = ack;
+        /* The SYN consumed one sequence number. Without this the first data
+         * segment is sent with the old ISN and the peer drops it. */
+        tcp_snd_nxt = ack;
+        tcp_state = TCP_ESTABLISHED;
+        tcp_send_ack();
+    }
+    else if (tcp_state == TCP_ESTABLISHED)
+    {
+        u32 payload = pn - off;
+        const u8* data = pl + off;
+
+        if (payload > 0 && seq <= tcp_rcv_nxt)
+        {
+            u32 skip = tcp_rcv_nxt - seq;
+
+            if (skip < payload)
+            {
+                u32 n = payload - skip;
+
+                if (tcp_rx_len + n > TCP_RX_MAX)
+                    n = TCP_RX_MAX - tcp_rx_len;
+
+                n_copy(tcp_rx + tcp_rx_len, data + skip, n);
+                tcp_rx_len += n;
+                tcp_rcv_nxt += n;
+            }
+            tcp_send_ack();
+        }
+
+        if (flags & TCP_FIN)
+        {
+            tcp_rcv_nxt++;
+            tcp_closed_by_peer = 1;
+            tcp_send_ack();
+        }
+    }
+}
+
+static int tcp_connect(u32 ip, u16 port, u32 timeout_ms)
+{
+    tcp_state = TCP_SYN_SENT;
+    tcp_rx_len = 0;
+    tcp_reset = 0;
+    tcp_closed_by_peer = 0;
+    tcp_rip = ip;
+    tcp_rport = port;
+    tcp_lport = (u16)(49152 + (timer_us() & 0x3FFF));
+    tcp_snd_nxt = (u32)timer_us();
+    tcp_snd_una = tcp_snd_nxt;
+    tcp_rcv_nxt = 0;
+
+    u64 t = timer_ms();
+    u64 next_syn = 0;
+
+    while (tcp_state != TCP_ESTABLISHED && !tcp_reset &&
+           timer_ms() - t < timeout_ms)
+    {
+        if (timer_ms() >= next_syn)
+        {
+            tcp_send_seg(TCP_SYN, 0, 0);
+            next_syn = timer_ms() + 1500;
+        }
+
+        net_poll();
+        __asm__ volatile ("pause");
+    }
+
+    return tcp_state == TCP_ESTABLISHED;
+}
+
+static int tcp_write(const char* data, u32 len)
+{
+    u32 sent = 0;
+
+    while (sent < len)
+    {
+        u32 n = len - sent;
+        u32 before;
+
+        if (n > TCP_MSS)
+            n = TCP_MSS;
+
+        before = tcp_snd_una;
+        if (tcp_send_seg(TCP_PSH | TCP_ACK, (const u8*)data + sent, n) < 0)
+            return 0;
+
+        tcp_snd_nxt += n;
+
+        u64 t = timer_ms();
+        while (tcp_snd_una < before + n && tcp_state == TCP_ESTABLISHED &&
+               timer_ms() - t < 3000)
+        {
+            net_poll();
+            __asm__ volatile ("pause");
+        }
+
+        sent += n;
+    }
+
+    return 1;
+}
+
+/* Returns bytes copied, 0 on timeout, -1 when the peer closed. */
+static int tcp_read(u8* out, u32 max, u32 timeout_ms)
+{
+    u64 t = timer_ms();
+
+    while (timer_ms() - t < timeout_ms)
+    {
+        if (tcp_reset)
+            return -1;
+
+        if (tcp_rx_len)
+        {
+            u32 n = tcp_rx_len < max ? tcp_rx_len : max;
+
+            n_copy(out, tcp_rx, n);
+            for (u32 i = n; i < tcp_rx_len; i++)
+                tcp_rx[i - n] = tcp_rx[i];
+            tcp_rx_len -= n;
+            return (int)n;
+        }
+
+        if (tcp_closed_by_peer)
+            return -1;
+
+        net_poll();
+        __asm__ volatile ("pause");
+    }
+
+    return 0;
+}
+
+static void tcp_close(void)
+{
+    if (tcp_state == TCP_ESTABLISHED)
+    {
+        tcp_send_seg(TCP_FIN | TCP_ACK, 0, 0);
+        tcp_snd_nxt++;
+
+        u64 t = timer_ms();
+        while (!tcp_closed_by_peer && timer_ms() - t < 1000)
+        {
+            net_poll();
+            __asm__ volatile ("pause");
+        }
+    }
+    tcp_state = TCP_CLOSED;
 }
 
 static int net_ensure(void)
@@ -904,6 +1190,203 @@ void net_ping(const char* arg)
         print("  ping 10.0.2.3   (DNS)\n");
         print("External hosts may not respond to ICMP in usernet mode.\n");
     }
+}
+
+/* get -html "http://host[:port]/path" - fetch a page over plain HTTP. */
+void net_http_get(const char* args)
+{
+    char url[256];
+    char host[128];
+    char path[192];
+    u32 i = 0, host_len = 0, path_len = 0;
+    u16 port = 80;
+    u32 ip = 0;
+    u8  chunk[1024];
+    char request[512];
+    u32 request_len = 0;
+    u32 printed = 0;
+    int in_headers = 1;
+    int newlines = 0;
+    int timed_out = 0;
+
+    while (*args == ' ' || *args == '\t') args++;
+
+    if (strncmp(args, "-html", 5) == 0 &&
+        (args[5] == 0 || args[5] == ' ' || args[5] == '\t' || args[5] == '"'))
+    {
+        args += 5;
+        while (*args == ' ' || *args == '\t') args++;
+    }
+
+    if (*args == '"' || *args == '\'')
+    {
+        char quote = *args++;
+        while (*args && *args != quote && i < sizeof(url) - 1)
+            url[i++] = *args++;
+    }
+    else
+    {
+        while (*args && *args != ' ' && *args != '\t' && i < sizeof(url) - 1)
+            url[i++] = *args++;
+    }
+    url[i] = '\0';
+
+    if (url[0] == '\0')
+    {
+        print_error("Usage: get -html \"http://example.com\"\n");
+        return;
+    }
+
+    if (strncmp(url, "http://", 7) != 0)
+    {
+        if (strncmp(url, "https://", 8) == 0)
+            print_error("get: HTTPS is not supported yet (HTTP only).\n");
+        else
+            print_error("get: only http:// URLs are supported.\n");
+        return;
+    }
+
+    const char* p = url + 7;
+    while (*p && *p != '/' && *p != ':' && host_len < sizeof(host) - 1)
+        host[host_len++] = *p++;
+    host[host_len] = '\0';
+
+    if (host_len == 0)
+    {
+        print_error("get: missing host name.\n");
+        return;
+    }
+
+    if (*p == ':')
+    {
+        u32 v = 0;
+        p++;
+        while (*p >= '0' && *p <= '9')
+        {
+            v = v * 10 + (u32)(*p - '0');
+            if (v > 65535) break;
+            p++;
+        }
+        if (v == 0 || v > 65535)
+        {
+            print_error("get: invalid port.\n");
+            return;
+        }
+        port = (u16)v;
+    }
+
+    if (*p == '/')
+    {
+        while (*p && path_len < sizeof(path) - 1)
+            path[path_len++] = *p++;
+    }
+    if (path_len == 0)
+    {
+        path[0] = '/';
+        path_len = 1;
+    }
+    path[path_len] = '\0';
+
+    if (!net_ensure())
+        return;
+
+    if (!parse_ip(host, &ip))
+    {
+        print("Resolving ");
+        print(host);
+        print("...\n");
+
+        int r = dns_resolve(host, &ip);
+
+        if (r != 1)
+        {
+            if (r == 0)
+                print_error("get: host not found.\n");
+            else
+                print_error("get: DNS lookup failed.\n");
+            return;
+        }
+    }
+
+    if (!tcp_connect(ip, port, 6000))
+    {
+        print_error("get: cannot connect to ");
+        print_ip(ip);
+        print_error(".\n");
+        return;
+    }
+
+    const char* req_head = "GET ";
+    const char* req_mid = " HTTP/1.0\r\nHost: ";
+    const char* req_tail = "\r\nUser-Agent: NwOS/2.0\r\nConnection: close\r\n\r\n";
+
+    n_copy((u8*)request + request_len, (const u8*)req_head, n_len(req_head));
+    request_len += n_len(req_head);
+    n_copy((u8*)request + request_len, (const u8*)path, path_len);
+    request_len += path_len;
+    n_copy((u8*)request + request_len, (const u8*)req_mid, n_len(req_mid));
+    request_len += n_len(req_mid);
+    n_copy((u8*)request + request_len, (const u8*)host, host_len);
+    request_len += host_len;
+    n_copy((u8*)request + request_len, (const u8*)req_tail, n_len(req_tail));
+    request_len += n_len(req_tail);
+
+    if (!tcp_write(request, request_len))
+    {
+        print_error("get: connection lost while sending request.\n");
+        tcp_close();
+        return;
+    }
+
+    print("\n");
+
+    for (;;)
+    {
+        int n = tcp_read(chunk, sizeof(chunk), 10000);
+
+        if (n <= 0)
+        {
+            if (n == 0) timed_out = 1;
+            break;
+        }
+
+        for (int k = 0; k < n; k++)
+        {
+            u8 c = chunk[k];
+
+            if (in_headers)
+            {
+                if (c == '\n')
+                {
+                    if (++newlines >= 2)
+                        in_headers = 0;
+                }
+                else if (c != '\r')
+                {
+                    newlines = 0;
+                }
+                continue;
+            }
+
+            if (printed++ >= 65536)
+                break;
+
+            putchar_os((char)c);
+        }
+
+        if (printed >= 65536)
+            break;
+    }
+
+    if (in_headers)
+        print_error("get: no HTTP response received.\n");
+    else
+        print("\n");
+
+    if (timed_out)
+        print("get: connection timed out.\n");
+
+    tcp_close();
 }
 
 void net_lspci(void)

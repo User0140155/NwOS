@@ -1,8 +1,6 @@
 #include "nwos_internal.h"
 
-static void terminal_draw_blank_row(int screen_row);
-
-static void terminal_draw_blank_row(int screen_row)
+void terminal_draw_blank_row(int screen_row)
 {
     if (!fb_is_available() || screen_row < 0 || screen_row >= HEIGHT)
         return;

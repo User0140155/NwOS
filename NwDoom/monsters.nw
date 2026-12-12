@@ -1,0 +1,223 @@
+#include <nwc.h>
+
+/* NwDoom monsters: four fixed imps that chase the player, bite at close
+ * range and die after a few shotgun blasts. Sprites are billboarded and
+ * hidden behind walls with the depth buffer filled by render_frame(). */
+
+1A monster_angle(1A dx, 1A dy) {
+    1A ax = dx;
+    1A ay = dy;
+    1A a = 0;
+
+    if (ax < 0) { ax = 0 - ax; }
+    if (ay < 0) { ay = 0 - ay; }
+
+    if (ax == 0) { a = 90; }
+    else if (ay == 0) { a = 0; }
+    else if (ay >= ax) { a = 90 - ax * 45 / ay; }
+    else { a = ay * 45 / ax; }
+
+    if (dx >= 0 && dy >= 0) { return a; }
+    if (dx < 0 && dy >= 0) { return 180 - a; }
+    if (dx < 0 && dy < 0) { return 180 + a; }
+    return 360 - a;
+}
+
+1A monster_rel(1A monster_dir, 1A player_dir) {
+    1A d = monster_dir - player_dir;
+    while (d > 180) { d = d - 360; }
+    while (d < -180) { d = d + 360; }
+    return d;
+}
+
+1A monster_dist(1A ax, 1A ay) {
+    if (ax < 0) { ax = 0 - ax; }
+    if (ay < 0) { ay = 0 - ay; }
+    if (ay > ax) { return ay + ax / 2; }
+    return ax + ay / 2;
+}
+
+0A monsters_init() {
+    global mx;
+    global my;
+    global mhp;
+    global mdead;
+    global matk;
+    1A i = 0;
+
+    mx[0] = 896;   my[0] = 384;   /* tile (3,1) */
+    mx[1] = 1664;  my[1] = 640;   /* tile (6,2) */
+    mx[2] = 1408;  my[2] = 1408;  /* tile (5,5) */
+    mx[3] = 384;   my[3] = 1664;  /* tile (1,6) */
+
+    while (i < 4) {
+        mhp[i] = 60;
+        mdead[i] = 0;
+        matk[i] = 0;
+        i = i + 1;
+    }
+}
+
+0A monsters_update() {
+    global px;
+    global py;
+    global dir;
+    global hp;
+    global score;
+    global shot;
+    global flash;
+    global mx;
+    global my;
+    global mhp;
+    global mdead;
+    global matk;
+    1A i = 0;
+    1A dx = 0;
+    1A dy = 0;
+    1A ax = 0;
+    1A ay = 0;
+    1A dist = 0;
+    1A md = 0;
+    1A diff = 0;
+    1A los = 0;
+    1A ox = 0;
+    1A oy = 0;
+
+    while (i < 4) {
+        if (mdead[i] == 0) {
+            dx = mx[i] - px;
+            dy = my[i] - py;
+            ax = dx;
+            ay = dy;
+            if (ax < 0) { ax = 0 - ax; }
+            if (ay < 0) { ay = 0 - ay; }
+            dist = monster_dist(ax, ay);
+            if (dist < 1) { dist = 1; }
+            los = level_clear(px, py, mx[i], my[i]);
+
+            /* Slow chase while the player is visible. */
+            if (dist > 260 && los == 1) {
+                ox = mx[i];
+                oy = my[i];
+                mx[i] = mx[i] - dx * 5 / dist;
+                my[i] = my[i] - dy * 5 / dist;
+                if (level_wall(mx[i] / 256, my[i] / 256) == 1) {
+                    mx[i] = ox;
+                    my[i] = oy;
+                }
+            }
+
+            /* Shotgun blast: cone of 30 degrees, limited range, blocked
+             * by walls. One blast can damage several imps. */
+            if (shot == 6 && dist < 1500 && los == 1) {
+                md = monster_angle(dx, dy);
+                diff = monster_rel(md, dir);
+                if (diff < 0) { diff = 0 - diff; }
+                if (diff < 30) {
+                    mhp[i] = mhp[i] - 35;
+                    score = score + 50;
+                    flash = 3;
+                    if (mhp[i] <= 0) {
+                        mdead[i] = 1;
+                        score = score + 500;
+                    }
+                }
+            }
+
+            /* Bite when close. */
+            if (dist < 260) {
+                matk[i] = matk[i] + 1;
+                if (matk[i] > 45) {
+                    matk[i] = 0;
+                    hp = hp - 8;
+                    flash = 6;
+                    if (hp < 0) { hp = 0; }
+                }
+            } else {
+                matk[i] = 0;
+            }
+        }
+        i = i + 1;
+    }
+}
+
+0A monsters_draw() {
+    global px;
+    global py;
+    global dir;
+    global tick;
+    global zbuf;
+    global mx;
+    global my;
+    global mhp;
+    global mdead;
+    1A i = 0;
+    1A dx = 0;
+    1A dy = 0;
+    1A dist = 0;
+    1A rel = 0;
+    1A sx = 0;
+    1A left = 0;
+    1A top = 0;
+    1A h = 0;
+    1A w = 0;
+    1A sl = 0;
+    1A cx = 0;
+    1A zi = 0;
+    1A bob = 0;
+
+    while (i < 4) {
+        if (mdead[i] == 0) {
+            dx = mx[i] - px;
+            dy = my[i] - py;
+            dist = monster_dist(dx, dy);
+            if (dist < 1) { dist = 1; }
+            rel = monster_rel(monster_angle(dx, dy), dir);
+
+            if (rel > -40 && rel < 40) {
+                sx = 640 + rel * 21;
+                h = 90000 / dist;
+                if (h > 420) { h = 420; }
+                if (h < 28) { h = 28; }
+                w = h * 2 / 3;
+                left = sx - w / 2;
+                bob = nw::sin(tick * 5 + i * 40) / 32;
+                top = 360 - h / 2 + bob;
+
+                sl = 0;
+                while (sl < 8) {
+                    cx = left + sl * w / 8;
+                    if (cx >= 0 && cx < 1280) {
+                        zi = cx / 8;
+                        if (zi >= 0 && zi < 160 && zbuf[zi] > dist) {
+                            /* Horns, head, burning eyes, body and legs. */
+                            if (sl == 1 || sl == 6) {
+                                nw::rect(cx, top - h / 10, w / 8 + 1,
+                                         h / 6, 0x00D8D0B0);
+                            }
+                            nw::rect(cx, top, w / 8 + 1, h * 3 / 8,
+                                     0x00A04028);
+                            nw::rect(cx, top + h * 3 / 8, w / 8 + 1,
+                                     h * 5 / 8, 0x00702818);
+                            if (sl == 2 || sl == 5) {
+                                nw::rect(cx, top + h / 8, w / 8 + 1,
+                                         h / 8, 0x00FFD030);
+                            }
+                            nw::rect(cx, top + h * 7 / 8, w / 8 + 1,
+                                     h / 8, 0x00301810);
+                        }
+                    }
+                    sl = sl + 1;
+                }
+
+                /* Small health bar for damaged imps. */
+                if (mhp[i] < 60) {
+                    nw::rect(left, top - 16, w, 4, 0x00401010);
+                    nw::rect(left, top - 16, w * mhp[i] / 60, 4,
+                             0x0040F040);
+                }
+            }
+        }
+        i = i + 1;
+    }
+}

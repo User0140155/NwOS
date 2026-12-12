@@ -1,6 +1,7 @@
 [
   { "id": "home", "title": "NwWiki", "file": "home.html", "category": "Start", "summary": "Guides and reference for NwOS" },
   { "id": "installation", "title": "Installation", "file": "installation.html", "category": "Getting started", "summary": "Download NwOS, run it in a VM or boot it from USB", "keywords": ["install", "iso", "usb", "qemu", "virtualbox", "boot"] },
+  { "id": "install-from-scratch", "title": "Install from scratch", "file": "install-from-scratch.html", "category": "Getting started", "summary": "Manual install mode: configure /etc, choose disk, run install", "keywords": ["install", "scratch", "etc", "hostname", "passwd", "prompt", "lang", "disk.conf"] },
   { "id": "boot", "title": "Boot: GRUB, UEFI and legacy BIOS", "file": "boot.html", "category": "Getting started", "summary": "How NwOS is loaded on UEFI and legacy systems", "keywords": ["grub", "multiboot2", "uefi", "bios", "legacy", "bootloader", "secure boot"] },
   { "id": "keyboard", "title": "Keyboard support", "file": "keyboard.html", "category": "Hardware", "summary": "Keyboard input, layouts and shortcuts", "keywords": ["layout", "ps/2", "usb", "keys", "input", "scancode"] },
   { "id": "display", "title": "Display: VGA and VBE", "file": "display.html", "category": "Hardware", "summary": "Text mode, VBE framebuffer and resolutions", "keywords": ["vga", "vbe", "resolution", "framebuffer", "graphics", "screen"] },

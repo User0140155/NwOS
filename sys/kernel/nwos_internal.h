@@ -63,8 +63,19 @@
 #include "utf8.h"
 #endif
 #include "fb.h"
+#include "i18n.h"
 #include "video_config.h"
 #include <stdint.h>
+
+#define NW_IMAGE_MAX_WIDTH  640u
+#define NW_IMAGE_MAX_HEIGHT 480u
+#define NW_IMAGE_MAX_PIXELS (640u * 480u)
+int nw_image_decode(const unsigned char* src, unsigned int size,
+                    uint16_t* out, unsigned int out_capacity,
+                    unsigned int* width, unsigned int* height);
+
+int nwf_disk_count(void);
+int nwf_disk_letter(int idx);
 
 typedef unsigned short uint16_t;
 
@@ -174,6 +185,12 @@ typedef struct {
 #define SETTINGS_FILE "sys.conf"
 #define SETTINGS_MAX  2048
 
+#define ETC_HOSTNAME_FILE "/etc/hostname/hostname"
+#define ETC_LANG_FILE     "/etc/lang/lang"
+#define ETC_COLOR_FILE    "/etc/color/color"
+#define ETC_PASSWD_FILE   "/etc/passwd/passwd"
+#define ETC_PROMPT_FILE   "/etc/prompt/prompt"
+
 #define SCROLLBACK_LINES 300
 
 #define SIZE_KB 1024ULL
@@ -183,6 +200,7 @@ typedef struct {
 #define BOOT_ACTION_SYSTEM 0
 #define BOOT_ACTION_LIVE   1
 #define BOOT_ACTION_SETUP  2
+#define BOOT_ACTION_SCRATCH 3
 
 typedef struct
 {
@@ -209,7 +227,7 @@ void game_snake(void);
 void mouse_init(void);
 int mouse_is_touchpad(void);
 const char* mouse_device_name(void);
-void putchar_os(char c);
+void putchar_os(uint32_t c);
 unsigned int nwf_ram_mb(void);
 unsigned long nwf_ram_total_kb(void);
 unsigned long nwf_ram_used_kb(void);
@@ -222,11 +240,16 @@ void fs_rm(const char* args);
 void clear(void);
 void unknow_panic(unsigned int code);
 void nwo_run(const char* filename);
+void nwo_run_argv(const char* filename, int argc, const char* const* argv);
+int nwo_run_console_argv(const char* filename, int argc,
+                         const char* const* argv);
 void nwf_cpu_name(char* out);
 unsigned int nwf_ram_mb(void);
 unsigned int nwf_disk_used_kb(void);
 unsigned int nwf_disk_files(void);
 void read_line(char* buffer, int max);
+void gui_term_flush(void);
+void terminal_flush_output(void);
 void sleep(unsigned int ms);
 unsigned int rand_simple(void);
 const char* fs_current_path(void);
@@ -240,6 +263,10 @@ void print_title(const char* text);
 void settings_load(void);
 void settings_save(void);
 void cmd_settings(void);
+void etc_config_load(void);
+void etc_config_save(void);
+int etc_config_available(void);
+
 void fs_write(const char* name, const char* text);
 void fs_load(void);
 void fs_save_directory(void);
@@ -253,8 +280,10 @@ void fs_set_drive(int idx);
 int  fs_get_drive(void);
 void fs_format_disk(int drive_idx);
 void installer(void);
+int installer_scratch_install(void);
 void app_nwo_info(const char* filename);
 void app_hexview(const char* filename);
+void app_hexedit(const char* filename);
 void fs_create(const char* name);
 void print_int(int number);
 void game_guess(void);
@@ -301,6 +330,10 @@ int fs_read_binary(
 extern DirEntry* directory;
 extern int fs_dir_cap;
 extern uint16_t current_dir;
+extern int fs_view_root;
+void fs_view_reset(void);
+int fs_view_is_base(void);
+int fs_entry_hidden(int index);
 extern unsigned char text_color;
 extern unsigned char base_color;
 extern unsigned char prompt_color;
@@ -312,12 +345,15 @@ extern int cmd_sudo;
 extern char cfg_user[32];
 extern char cfg_os[32];
 extern char cfg_hostname[64];
+extern char cfg_prompt_tpl[64];
+extern int nw_install_from_scratch;
+extern char nw_install_target_disk;
 extern char cfg_root_salt[17];
 extern char cfg_root_hash[65];
 extern int cfg_setup_complete;
 extern int cfg_require_login;
 extern int cfg_disk_history;
-extern uint16_t line_buffer[SCROLLBACK_LINES][WIDTH];
+extern uint32_t line_buffer[SCROLLBACK_LINES][WIDTH];
 extern char cmd_history[MAX_HISTORY_COMMANDS][MAX_CMD_LENGTH];
 extern int fs_current_drive;
 extern int fs_quiet;
@@ -327,7 +363,7 @@ extern int script_command_failed;
 
 void terminal_new_line(void);
 void *memcpy(void *dest, const void *src, unsigned int n);
-void terminal_set_cell(int col, char c);
+void terminal_set_cell(int col, uint32_t c);
 char* strcpy(char* dest, const char* src);
 void render_view(void);
 void cmd_mem(void);
@@ -342,7 +378,7 @@ void graphics_end(void);
 void clear(void);
 void scroll_view_up(void);
 void scroll_view_down(void);
-void putchar_os(char c);
+void putchar_os(uint32_t c);
 void print(const char* text);
 void set_color(unsigned char color);
 void set_base_color(unsigned char color);
@@ -444,6 +480,10 @@ unsigned long long fs_drive_used_bytes(int idx, unsigned int* file_count);
 unsigned int fs_drive_entry_count(int idx);
 int fs_drive_usage(int idx, fs_usage_t* usage);
 int fs_usage_current(fs_usage_t* usage);
+int fs_read_binary_path(const char* path, unsigned char* buffer,
+                        unsigned int max_size, unsigned int* out_size);
+unsigned int fs_get_file_size_path(const char* path);
+int nwf_disk_count(void);
 unsigned int nwf_disk_used_kb(void);
 unsigned int nwf_disk_files(void);
 int nwf_tz_get(void);
@@ -466,12 +506,71 @@ int fs_install_format_partition(int drive_idx, unsigned int partition_lba);
 void fs_format(void);
 unsigned int fs_layout_sectors(void);
 void fs_live_init(void);
+void fs_scratch_init(void);
+void fs_format_disk_empty(void);
 int fs_find(const char* name);
 int fs_resolve_dir_path(const char* path);
 unsigned int fs_get_file_size(const char* name);
 void print_hex_byte(unsigned char b);
 void app_hexview(const char* filename);
+void app_hexedit(const char* filename);
 void app_nwo_info(const char* filename);
+
+/* ISO9660 image toolkit (convert / connect). */
+typedef struct
+{
+    int files;
+    int dirs;
+    unsigned long long content_bytes;
+    unsigned long long min_bytes;
+    unsigned long long total_bytes;
+    unsigned long long free_bytes;
+    unsigned long long capacity_bytes;
+    unsigned int total_sectors;
+    int joliet;
+} iso_create_info_t;
+
+typedef struct
+{
+    int file_index;
+    int joliet;
+    unsigned int root_lba;
+    unsigned int root_size;
+} iso9660_volume_t;
+
+typedef struct
+{
+    char name[64];
+    int is_dir;
+    unsigned int lba;
+    unsigned int size;
+} iso9660_entry_t;
+
+int iso9660_create(const char* output_path,
+                   const char* const* inputs, int input_count,
+                   unsigned long long requested_bytes,
+                   int verbose, int dry_run, iso_create_info_t* info);
+int iso9660_open(const char* path, iso9660_volume_t* vol);
+int iso9660_walk_dir(const iso9660_volume_t* vol,
+                     unsigned int lba, unsigned int size,
+                     int (*callback)(void* ctx, const iso9660_entry_t* entry),
+                     void* ctx);
+int iso9660_read_data(const iso9660_volume_t* vol, unsigned int lba,
+                      unsigned int offset, unsigned char* out,
+                      unsigned int length);
+void cmd_convert(const char* args);
+void cmd_connect(const char* args);
+int cdrom_media_count(void);
+void cdrom_list_media(void);
+int cdrom_container_dir(void);
+int cdrom_media_root_by_label(const char* label);
+int cdrom_media_slot_for_root(int root);
+int cdrom_media_root_slot(int slot);
+const char* cdrom_media_label(int slot);
+const char* cdrom_media_source(int slot);
+#define CDROM_VIEW_MAX 8
+void cmd_watch(const char* args);
+
 void generate_num(void);
 void games_menu(void);
 int authorize_sensitive_action( const char* description, const char* confirmation );
@@ -491,10 +590,22 @@ void t_colorsetter(void);
 void fs_store_data(int index, const char* text, const char* success_message);
 void fs_write(const char* name, const char* text);
 int fs_write_binary(const char* name, const unsigned char* data, unsigned int size);
+int fs_file_resize(int index, unsigned int size);
+int fs_file_write_at(int index, unsigned int offset,
+                     const unsigned char* data, unsigned int length);
+int fs_chain_resize(unsigned int* first, unsigned int size);
+int fs_chain_write_at(unsigned int first, unsigned int offset,
+                      const unsigned char* data, unsigned int length);
 int fs_path_is_file(const char* path);
 int fs_write_binary_path(const char* path, const unsigned char* data, unsigned int size);
 int fs_delete_file_path(const char* path);
 int fs_run_nwo_path(const char* path);
+int fs_run_nwo_path_args(const char* path, int argc,
+                         const char* const* argv);
+void python_command(const char* args);
+void cmd_run(const char* args);
+int python_run_path(const char* path);
+int python_try_command(const char* command);
 void fs_read(const char* name);
 void fs_edit(const char* name, const char* text);
 void fs_delete(const char* name);
@@ -564,18 +675,26 @@ extern const char* const color_names[16];
 void keyboard_input_test(void);
 int boot_menu(int has_installed);
 void boot_system(void);
-void term_draw_cell(int cx, int cy, char c, unsigned char color);
+void term_draw_cell(int cx, int cy, uint32_t c, unsigned char color);
 int terminal_cursor_row(void);
 int terminal_current_line_index(void);
-void term_draw_cell_mode(int cx, int cy, char c, unsigned char color);
+void term_draw_cell_mode(int cx, int cy, uint32_t c, unsigned char color);
 void terminal_draw_stored_cell(int physical_line, int col, int screen_row);
 void terminal_draw_row(int logical_line, int screen_row);
+void terminal_draw_blank_row(int screen_row);
 void terminal_draw_cursor(void);
 void terminal_prepare_output(void);
 int read_password(char* buffer, int max);
 void nw_sha256_transform(nw_sha256_ctx_t* ctx, const uint8_t data[64]);
 void menu_border(void);
 void menu_line(const char* text);
+#ifndef NWOS_DEBUG_SERIAL
+#define NWOS_DEBUG_SERIAL 0
+#endif
+#if NWOS_DEBUG_SERIAL
+void debug_serial_init(void);
+void debug_serial_putc(char c);
+#endif
 void port_outb(unsigned short port, unsigned char val);
 void port_outw(unsigned short port, unsigned short val);
 void port_outl(unsigned short port, unsigned int val);
@@ -641,8 +760,13 @@ void cmd_write(const char* args);
 int nwc_next_token(const char* args, int* position, char* output, int output_capacity);
 void cmd_nwc(const char* args);
 void cmd_link(const char* args);
+int link_native_objects(const char* const* objects, int object_count,
+                        const char* output_name, int output_elf);
 void cmd_panic_safe(void);
 void cmd_panic_fatal(void);
+void cmd_rename(const char* args);
+void cmd_search(const char* args);
+void cmd_photo(const char* args);
 int command_name_length(const char* s);
 int execute_single_command(char* command);
 unsigned char color_from_name(const char* name);

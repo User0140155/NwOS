@@ -50,6 +50,9 @@ void settings_save(void)
     cfg_append(buffer, &pos, sizeof(buffer),
             "version", OS_VERSION_STR);
 
+    cfg_append(buffer, &pos, sizeof(buffer),
+            "lang", cfg_lang);
+
     if (shell_p == 4)
         cfg_append(buffer, &pos, sizeof(buffer),
                 "prompt", "unix");
@@ -82,6 +85,9 @@ void settings_save(void)
     fs_write(SETTINGS_FILE, buffer);
 
     current_dir = prev_dir;
+
+    /* Also persist to /etc/* so configs are real files users can edit */
+    etc_config_save();
 }
 
 void prompt_append(

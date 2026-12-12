@@ -1,0 +1,6 @@
+#def NWDOOM_TEXTURES_NWH
+
+0A textures_init();
+1A textures_ok(1A slot);
+
+#end

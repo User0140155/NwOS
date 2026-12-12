@@ -33,7 +33,7 @@ static const Command commands[] =
     CMD_ARG("bash",        cmd_bash,        "bash <file.sh> - run NwSH script"),
     CMD_ARG("bat",         cmd_bat,         "bat <file.bat> - run NwBAT script"),
     CMD_ARG("nwc",         cmd_nwc,        "nwc <file.nw> [...] -o <file.nwo> | -h <file.nwh> [...] -o <file.set>"),
-    CMD_ARG("link",        cmd_link,       "link <file.set> [...] <file.nw> [...] -o <file.nwo> - link NwC"),
+    CMD_ARG("link",        cmd_link,       "link <file.set> [...] <file.nw> [...] -o <file.nwo> | link <file.o> [...] -o <file.nwo|file.elf>"),
     CMD_ARG("nw",          package_handler, "nw list|install|remove|update|run - local package manager"),
     CMD_ARG("cat",         fs_read,         "cat <file> - read file"),
     CMD_ARG("listen",      cmd_listen,      "listen <file.wav> - play a WAV file and wait"),
@@ -49,11 +49,17 @@ static const Command commands[] =
     CMD_ARG("rm",           fs_rm,           "rm [-r] <file1> [file2 ...] - remove files (-r = directories)"),
     CMD_ARG("rmdir",        fs_rmdir,        "rmdir <dir> - remove directory with its content"),
     CMD    ("reboot",       reboot,          "reboot - restart " OS_NAME),
-    CMD_ARG("run",          nwo_run,         "run <file.nwo> - run NWO application"),
+    CMD_ARG("run",          cmd_run,         "run <file.nwo|file.py> [args...] - run NWO application or Python script"),
+    CMD_ARG("python",       python_command,  "python [file.py] [args...] - Python 3 runtime (REPL without a file)"),
+    CMD_ARG("python3",      python_command,  "python3 [file.py] [args...] - alias for python"),
     CMD    ("apps",         apps_list,       "apps - List of apps"),
     CMD    ("generate num", generate_num,    "generate num - generate num"),
     CMD_ARG("hexview",      app_hexview,     "hexview <file> - hex byte map"),
+    CMD_ARG("hexedit",      app_hexedit,     "hexedit <file> - edit bytes as hex/ASCII (4096 bytes)"),
     CMD_ARG("nwocheck",     app_nwo_info,    "nwocheck <file> - check OPcodes"),
+    CMD_ARG("convert",      cmd_convert,     "convert -output -iso|-img <input...> -o <out> [-size N] [-info]"),
+    CMD_ARG("connect",      cmd_connect,     "connect -iso <file.iso> - mount an ISO image as a disk view"),
+    CMD_ARG("watch",        cmd_watch,       "watch -disk [<view>] - list/switch disk views (e.g. watch -disk cdrom0/)"),
     CMD    ("change invite",set_p_shell,     "change invite - Change invite ('" OS_NAME ">')"),
     CMD    ("change color", change_p_color,  "change color - Change prompt color"),
     CMD    ("settings",     cmd_settings,    "settings - show configuration"),
@@ -70,12 +76,16 @@ static const Command commands[] =
     CMD_ARG("drive",        cmd_drive,       "drive <C|D|n> - switch the active disk"),
     CMD_ARG("chdrive",      cmd_drive,       0),
     CMD_ARG("disk",         cmd_disk_info,   "disk <C|D|n> - detailed size of one disk"),
-    CMD    ("install",      cmd_install,      "install - run the installation wizard"),
+    CMD    ("install",      cmd_install,      "install - install system (scratch mode only)"),
     CMD    ("ls",           fs_ls,           "ls     - list files in current dir"),
     CMD_ARG("mkdir",        fs_mkdir,        "mkdir <dir> - create directory"),
+    CMD_ARG("rename",       cmd_rename,      "rename <old> <new> - rename a file"),
+    CMD_ARG("search",       cmd_search,      "search <name> - find a file on every disk"),
+    CMD_ARG("photo",        cmd_photo,       "photo [-watch] <file.png|jpg> - view an image"),
     CMD_ARG("cd",           cmd_cd_path,               "cd <path> - change directory; supports ~, .. and nested paths"),
     CMD    ("gui",          run_gui,         "gui    - launch graphical shell"),
 
+    CMD_ARG("get",          net_http_get,    "get -html \"http://site\" - fetch a web page"),
     CMD_ARG("ping",         net_ping,        "ping <host or IP> - ICMP echo (e.g. ping 10.0.2.2)"),
     CMD    ("net",          net_info,        "net    - network status (MAC, IP, link)"),
     CMD    ("lspci",        net_lspci,       "lspci  - list PCI devices"),
@@ -103,7 +113,7 @@ static const Command commands[] =
 static void cmd_help(void)
 {
     set_color(TERM_COLOR_GREEN);
-    print("Commands:\n");
+    print(ui_str(UI_HELP_TITLE));
     int lines_on_screen = 1;
 
     for (unsigned int i = 0; i < COMMAND_COUNT; i++)
@@ -113,7 +123,7 @@ static void cmd_help(void)
             if (lines_on_screen >= 58)
             {
                 set_color(TERM_COLOR_YELLOW);
-                print("--- MORE --- (ENTER: line, SPACE: page, ESC: quit)\n");
+                print(ui_str(UI_HELP_MORE));
                 set_color(TERM_COLOR_GREEN);
 
                 int advance = 0;
@@ -139,7 +149,7 @@ static void cmd_help(void)
                 }
 
                 set_color(TERM_COLOR_DARK_GRAY);
-                print("--- continued ---\n");
+                print(ui_str(UI_HELP_CONTINUED));
                 set_color(TERM_COLOR_GREEN);
                 lines_on_screen++;
             }
@@ -151,7 +161,7 @@ static void cmd_help(void)
         }
     }
     set_color(base_color);
-    print("\nType 'more' for additional commands.\n");
+    print(ui_str(UI_HELP_TAIL));
 }
 
 int execute_single_command(char* command)
@@ -246,18 +256,30 @@ int execute_single_command(char* command)
 
         if (command[n] == '\0')
         {
-            print_error("Usage: ");
+            /* python/python3 are the only argument commands with a no-arg mode. */
+            if (strcmp(command, "python") == 0 ||
+                strcmp(command, "python3") == 0)
+            {
+                script_command_failed = 0;
+                c->run_arg("");
+                return script_command_failed ? 0 : 1;
+            }
+
+            print_error(ui_str(UI_USAGE));
             print_error(c->help ? c->help : c->name);
             putchar_os('\n');
             return 0;
         }
     }
 
+    if (python_try_command(command))
+        return 1;
+
     if (package_run_command(command))
         return 1;
 
-    print_error("Unknown command: '");
+    print_error(ui_str(UI_UNKNOWN_PREFIX));
     print_error(command);
-    print_error("'. Type 'help'.\n");
+    print_error(ui_str(UI_UNKNOWN_COMMAND));
     return 0;
 }

@@ -1,0 +1,14 @@
+Welcome to '/home/' folder!
+Here is you can: 
+1. Make folders 
+2. Make files 
+3. Change files 
+4. Delete files 
+5. Delete folders 
+6. Rename files 
+7. Rename folders.
+
+In /home/ directory you has user, like:
+/home/USER/
+the 'USER' is name, that you used at installation
+In the 'USER/' you can make many things, DO not change /sys/ dir

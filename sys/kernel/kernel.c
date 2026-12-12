@@ -12,6 +12,9 @@
 #include "nwos_internal.h"
 
 void kernel_main(void) {
+#if NWOS_DEBUG_SERIAL
+    debug_serial_init();
+#endif
     fb_init();
     print("[BOOT] fb_init() returned.\n");
     fb_set_mode(NWOS_BOOT_WIDTH, NWOS_BOOT_HEIGHT);
@@ -83,6 +86,16 @@ void kernel_main(void) {
             clear();
             print("Preparing " OS_NAME " live environment in RAM...\n");
             fs_live_init();
+            boot_system();
+        }
+
+        if (action == BOOT_ACTION_SCRATCH)
+        {
+            clear();
+            print("Starting " OS_NAME " install-from-scratch environment...\n");
+            print("No configs and no kernel.elf will be pre-created.\n");
+            print("Configure /etc/, set /installation/disk.conf, then run 'install'.\n");
+            fs_scratch_init();
             boot_system();
         }
 

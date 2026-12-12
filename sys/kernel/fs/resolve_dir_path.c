@@ -3,12 +3,24 @@
 uint16_t fs_removed[MAX_FILES];
 int fs_removed_count = 0;
 
+int fs_entry_hidden(int index)
+{
+    if (index <= 0)
+        return 0;
+
+    if (fs_view_root == 0 && index == cdrom_container_dir())
+        return 1;
+
+    return 0;
+}
+
 int fs_resolve_dir_path(const char* path)
 {
     if (path == 0 || path[0] == '\0')
         return -1;
 
-    int dir = (path[0] == '/') ? 0 : current_dir;
+    int root = fs_view_root;
+    int dir = (path[0] == '/') ? root : current_dir;
     const char* p = path;
 
     while (*p)
@@ -37,7 +49,7 @@ int fs_resolve_dir_path(const char* path)
 
         if (strcmp(part, "..") == 0)
         {
-            if (dir != 0)
+            if (dir != root && dir != 0)
                 dir = directory[dir].parent;
 
             continue;
@@ -57,7 +69,7 @@ int fs_resolve_dir_path(const char* path)
             }
         }
 
-        if (found == -1)
+        if (found == -1 || fs_entry_hidden(found))
             return -1;
 
         dir = found;

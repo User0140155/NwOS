@@ -1,0 +1,125 @@
+#include <nwc.h>
+
+/* NwOS Tic-Tac-Toe - NwC 2.0.0 graphical port.
+ * Two players share the keyboard: player 1 uses 1-9, player 2 uses
+ * Q/W/E/A/S/D/Z/X/C. Mouse also works. ESC quits. */
+
+1A main() {
+    1A board[9];
+    1A turn = 1;
+    1A key = 0;
+    1A mx = 0;
+    1A my = 0;
+    1A btn = 0;
+    1A cell = -1;
+    1A result = 0;
+    1A over = 0;
+    1A i = 0;
+    1A x = 0;
+    1A y = 0;
+    1A cx = 0;
+    1A cy = 0;
+    1A w = 0;
+
+    while (i < 9) {
+        board[i] = 0;
+        i = i + 1;
+    }
+
+    while (over == 0) {
+        key = nw::pollkey();
+        mx = nw::mouse_x();
+        my = nw::mouse_y();
+        btn = nw::mouse_buttons();
+
+        if (key == ESC) { break; }
+
+        if (key >= '1' && key <= '9' && turn == 1) { cell = key - '1'; }
+        if (turn == 2) {
+            if (key == 'q') { cell = 0; }
+            if (key == 'w') { cell = 1; }
+            if (key == 'e') { cell = 2; }
+            if (key == 'a') { cell = 3; }
+            if (key == 's') { cell = 4; }
+            if (key == 'd') { cell = 5; }
+            if (key == 'z') { cell = 6; }
+            if (key == 'x') { cell = 7; }
+            if (key == 'c') { cell = 8; }
+        }
+        if (btn != 0 && mx >= 60 && mx < 570 && my >= 80 && my < 590) {
+            cell = (mx - 60) / 170 + (my - 80) / 170 * 3;
+        }
+
+        /* NwC evaluates both sides of &&, so keep the index in range
+         * before touching board[]. */
+        if (cell < 0 || cell >= 9) { cell = 9; }
+        if (cell < 9) {
+          if (board[cell] == 0) {
+            board[cell] = turn;
+
+            /* Check win for current player */
+            w = 0;
+            if (board[0] == turn && board[1] == turn && board[2] == turn) { w = 1; }
+            if (board[3] == turn && board[4] == turn && board[5] == turn) { w = 1; }
+            if (board[6] == turn && board[7] == turn && board[8] == turn) { w = 1; }
+            if (board[0] == turn && board[3] == turn && board[6] == turn) { w = 1; }
+            if (board[1] == turn && board[4] == turn && board[7] == turn) { w = 1; }
+            if (board[2] == turn && board[5] == turn && board[8] == turn) { w = 1; }
+            if (board[0] == turn && board[4] == turn && board[8] == turn) { w = 1; }
+            if (board[2] == turn && board[4] == turn && board[6] == turn) { w = 1; }
+
+            if (w == 1) { result = turn; over = 1; }
+            else {
+                if (turn == 1) { turn = 2; } else { turn = 1; }
+            }
+          }
+        }
+        cell = -1;
+
+        /* Draw */
+        nw::rect(0, 0, 640, 640, 0x00101820);
+        nw::text(20, 20, 0x00FFFFFF, "TIC-TAC-TOE - click a cell or use keys");
+        nw::text(20, 600, 0x00FFFFFF, "P1: 1-9   P2: QWEASDZXC   ESC: quit");
+
+        i = 0;
+        while (i < 9) {
+            x = 60 + (i % 3) * 170;
+            y = 80 + (i / 3) * 170;
+            nw::rect(x, y, 150, 150, 0x00304050);
+            cx = x + 55;
+            cy = y + 45;
+
+            if (board[i] == 1) { nw::text(cx, cy, 0x00FF6060, "X"); }
+            if (board[i] == 2) { nw::text(cx, cy, 0x0060A0FF, "O"); }
+            i = i + 1;
+        }
+
+        nw::flush();
+        sleep(30);
+    }
+
+    /* final draw */
+    nw::rect(0, 0, 640, 640, 0x00101820);
+    i = 0;
+    while (i < 9) {
+        x = 60 + (i % 3) * 170;
+        y = 80 + (i / 3) * 170;
+        nw::rect(x, y, 150, 150, 0x00304050);
+        if (board[i] == 1) { nw::text(x + 55, y + 45, 0x00FF6060, "X"); }
+        if (board[i] == 2) { nw::text(x + 55, y + 45, 0x0060A0FF, "O"); }
+        i = i + 1;
+    }
+    if (result == 1) { nw::text(200, 300, 0x00FF6060, "PLAYER 1 WINS!"); }
+    if (result == 2) { nw::text(200, 300, 0x0060A0FF, "PLAYER 2 WINS!"); }
+    nw::flush();
+    if (result != 0) {
+        /* Timed pause instead of a blocking getkey (ESC already exits). */
+        i = 0;
+        while (i < 60) {
+            nw::pollkey();
+            sleep(50);
+            i = i + 1;
+        }
+    }
+    return 0;
+}

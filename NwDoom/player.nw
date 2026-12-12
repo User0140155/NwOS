@@ -1,0 +1,60 @@
+#include <nwc.h>
+
+/* NwDoom player module: arrows move/turn, space "fires", ESC is handled
+ * by main(). All state lives in main() and is reached through `global`. */
+
+0A player_reset() {
+    global px;
+    global py;
+    global dir;
+
+    px = 384;
+    py = 384;
+    dir = 0;
+}
+
+0A player_update(1A key) {
+    global px;
+    global py;
+    global dir;
+    global ammo;
+    global shot;
+
+    1A c = 0;
+    1A s = 0;
+    1A nx = 0;
+    1A ny = 0;
+
+    if (key == LEFT)  { dir = dir - 7; }
+    if (key == RIGHT) { dir = dir + 7; }
+    if (dir < 0) { dir = dir + 360; }
+    if (dir >= 360) { dir = dir - 360; }
+
+    c = nw::cos(dir);
+    s = nw::sin(dir);
+
+    if (key == UP) {
+        nx = px + c / 6;
+        ny = py + s / 6;
+        if (level_wall(nx / 256, ny / 256) == 0) {
+            px = nx;
+            py = ny;
+        }
+    }
+
+    if (key == DOWN) {
+        nx = px - c / 6;
+        ny = py - s / 6;
+        if (level_wall(nx / 256, ny / 256) == 0) {
+            px = nx;
+            py = ny;
+        }
+    }
+
+    if (key == ' ') {
+        if (ammo > 0) {
+            ammo = ammo - 1;
+            shot = 6;
+        }
+    }
+}

@@ -1,4 +1,5 @@
 #include "nwos_internal.h"
+#include "utf8.h"
 
 int shell_execute(const char* command);
 const char* fs_current_path(void);
@@ -16,6 +17,7 @@ unsigned long long timer_ms(void);
 #define GT_COLS  118
 #define GT_IN    120
 #define GT_HIST  16
+#define GT_TEXT_BYTES (GT_COLS * 4 + 1)
 
 int gui_term_capture = 0;
 int gui_term_interactive = 0;
@@ -28,21 +30,50 @@ static int gt_view_h = 0;
 static int gt_view_scroll = 0;
 static int gt_dirty = 0;
 static unsigned long long gt_last_render = 0;
+static unsigned long long gt_last_char = 0;
+
+/* Coalesce burst output: interactive typing still renders on the first key
+ * after an idle period, while a command dumping thousands of lines repaints
+ * only a few times and flushes once before the prompt reads input. */
+#define GT_RENDER_MS 50
+#define GT_IDLE_MS   80
 static char gt_pending[GT_IN + 1];
 static int gt_pending_valid = 0;
 
-static char gt_text[GT_LINES][GT_COLS + 1];
+static char gt_text[GT_LINES][GT_TEXT_BYTES];
 static unsigned int gt_rgb[GT_LINES];
+static int gt_start = 0;
 static int gt_count = 1;
 static int gt_col = 0;
 
+static int gt_phys(int logical)
+{
+    int index = gt_start + logical;
+
+    if (index >= GT_LINES)
+        index %= GT_LINES;
+
+    return index;
+}
+
+static char* gt_line_text(int logical)
+{
+    return gt_text[gt_phys(logical)];
+}
+
+static unsigned int* gt_line_rgb(int logical)
+{
+    return &gt_rgb[gt_phys(logical)];
+}
+
 static char gt_in[GT_IN + 1];
 static int gt_in_len = 0;
+static int gt_in_pos = 0;
 static char gt_hist[GT_HIST][GT_IN + 1];
 static int gt_hist_n = 0;
 static int gt_hist_pos = 0;
 static char gt_edit_name[64];
-static char gt_tmp[GT_COLS + 1];
+static char gt_tmp[GT_TEXT_BYTES];
 static int gt_key_calls = 0;
 static int gt_inited = 0;
 
@@ -60,6 +91,7 @@ static void gt_reset(void)
         gt_text[i][0] = '\0';
         gt_rgb[i] = 0;
     }
+    gt_start = 0;
     gt_count = 1;
     gt_col = 0;
 }
@@ -71,6 +103,8 @@ static void gt_init(void)
     gt_inited = 1;
     gt_reset();
     gt_in[0] = '\0';
+    gt_in_len = 0;
+    gt_in_pos = 0;
     gt_edit_name[0] = '\0';
 }
 
@@ -80,28 +114,110 @@ static void gt_refuse(const char* why);
 
 static void gt_newline(void)
 {
-    if (gt_count >= GT_LINES)
+    if (gt_count < GT_LINES)
     {
-        for (int i = 1; i < GT_LINES; i++)
-        {
-            for (int k = 0; k <= GT_COLS; k++)
-                gt_text[i - 1][k] = gt_text[i][k];
-            gt_rgb[i - 1] = gt_rgb[i];
-        }
-        gt_count = GT_LINES - 1;
+        char* text = gt_line_text(gt_count);
+
+        text[0] = '\0';
+        *gt_line_rgb(gt_count) = 0;
+        gt_count++;
     }
-    gt_text[gt_count][0] = '\0';
-    gt_rgb[gt_count] = 0;
-    gt_count++;
+    else
+    {
+        /* Ring buffer: overwrite the oldest line, then rotate the start. */
+        gt_text[gt_start][0] = '\0';
+        gt_rgb[gt_start] = 0;
+        gt_start++;
+        if (gt_start >= GT_LINES)
+            gt_start = 0;
+    }
+
     gt_col = 0;
 }
 
-void gui_term_putc(char c)
+static int gt_byte_offset_for_cell(const char* s, int cell)
+{
+    const char* cur = s;
+    uint32_t cp = 0;
+    int n = 0;
+
+    while (n < cell && utf8_next(&cur, &cp))
+        n++;
+
+    return (int)(cur - s);
+}
+
+static void gt_copy_cells(const char* src, char* dst, int max_cells)
+{
+    const char* cur = src;
+    int out = 0;
+    int n = 0;
+
+    while (n < max_cells && *cur != '\0')
+    {
+        const char* start = cur;
+        uint32_t cp = 0;
+
+        if (!utf8_next(&cur, &cp))
+            break;
+
+        int len = (int)(cur - start);
+        if (out + len >= GT_TEXT_BYTES)
+            break;
+
+        for (int i = 0; i < len; i++)
+            dst[out++] = start[i];
+        n++;
+    }
+
+    dst[out] = '\0';
+}
+
+static int gt_encode_utf8(uint32_t cp, char* out)
+{
+    if (cp < 0x80u)
+    {
+        out[0] = (char)cp;
+        return 1;
+    }
+    if (cp < 0x800u)
+    {
+        out[0] = (char)(0xC0u | (cp >> 6));
+        out[1] = (char)(0x80u | (cp & 0x3Fu));
+        return 2;
+    }
+    if (cp < 0x10000u)
+    {
+        out[0] = (char)(0xE0u | (cp >> 12));
+        out[1] = (char)(0x80u | ((cp >> 6) & 0x3Fu));
+        out[2] = (char)(0x80u | (cp & 0x3Fu));
+        return 3;
+    }
+    if (cp < 0x110000u)
+    {
+        out[0] = (char)(0xF0u | (cp >> 18));
+        out[1] = (char)(0x80u | ((cp >> 12) & 0x3Fu));
+        out[2] = (char)(0x80u | ((cp >> 6) & 0x3Fu));
+        out[3] = (char)(0x80u | (cp & 0x3Fu));
+        return 4;
+    }
+
+    out[0] = '?';
+    return 1;
+}
+
+void gui_term_putc(uint32_t c)
 {
     int line;
+    unsigned long long now;
 
     gt_init();
     gt_dirty = 1;
+
+    now = timer_ms();
+    if (now - gt_last_char >= GT_IDLE_MS)
+        gt_last_render = 0;
+    gt_last_char = now;
 
     if (c == '\n')
     {
@@ -119,8 +235,13 @@ void gui_term_putc(char c)
     {
         if (gt_col > 0)
         {
+            char* text;
+
+            line = gt_count - 1;
+            text = gt_line_text(line);
+            int off = gt_byte_offset_for_cell(text, gt_col - 1);
+            text[off] = '\0';
             gt_col--;
-            gt_text[gt_count - 1][gt_col] = '\0';
         }
         gui_term_tick();
         return;
@@ -132,18 +253,33 @@ void gui_term_putc(char c)
         while ((gt_col & 3) != 0);
         return;
     }
-    if ((unsigned char)c < 32 || (unsigned char)c > 126)
+    if (c < 32 || c == 127)
         return;
 
     if (gt_col >= GT_COLS)
         gt_newline();
 
     line = gt_count - 1;
-    gt_text[line][gt_col++] = c;
-    gt_text[line][gt_col] = '\0';
+    char* text = gt_line_text(line);
+    int off = gt_byte_offset_for_cell(text, gt_col);
+    char encoded[4];
+    int len = gt_encode_utf8(c, encoded);
 
-    if (c != ' ' && gt_rgb[line] == 0)
-        gt_rgb[line] = gt_palette[text_color & 0x0F];
+    if (off + len >= GT_TEXT_BYTES)
+    {
+        gt_newline();
+        line = gt_count - 1;
+        text = gt_line_text(line);
+        off = 0;
+    }
+
+    for (int i = 0; i < len; i++)
+        text[off + i] = encoded[i];
+    text[off + len] = '\0';
+    gt_col++;
+
+    if (c != ' ' && *gt_line_rgb(line) == 0)
+        *gt_line_rgb(line) = gt_palette[text_color & 0x0F];
 
     gui_term_tick();
 }
@@ -164,8 +300,11 @@ int gui_term_fake_key(void)
 
 static void gt_puts(const char* s)
 {
-    while (*s)
-        gui_term_putc(*s++);
+    const char* cursor = s;
+    uint32_t cp = 0;
+
+    while (utf8_next(&cursor, &cp))
+        gui_term_putc(cp);
 }
 
 void gui_term_set_view(int x, int y, int w, int h, int scroll)
@@ -210,17 +349,12 @@ static void gui_term_render(void)
     for (i = 0; i < rows; ++i)
     {
         int line = first + i;
-        int k = 0;
         unsigned int color;
 
         if (line >= n) break;
-        while (k < cols && gt_text[line][k] != '\0')
-        {
-            gt_tmp[k] = gt_text[line][k];
-            k++;
-        }
-        gt_tmp[k] = '\0';
-        color = gt_rgb[line] ? gt_rgb[line] : 0x00EAF6FF;
+        if (cols > GT_COLS) cols = GT_COLS;
+        gt_copy_cells(gt_line_text(line), gt_tmp, cols);
+        color = *gt_line_rgb(line) ? *gt_line_rgb(line) : 0x00EAF6FF;
         fb_draw_text(px + 12, py + 8 + i * 14, gt_tmp, color);
     }
 
@@ -245,11 +379,11 @@ static void gui_term_render(void)
     fb_draw_rgrad(px, gt_view_y + gt_view_h - 52, pw, 32, 6,
                   0x00123049, 0x00061622);
     fb_draw_text(px + 12, gt_view_y + gt_view_h - 42,
-                 "Running", 0x008FDBFF);
+                 ui_str(UI_GTERM_RUNNING), 0x008FDBFF);
     fb_draw_text(px + 92, gt_view_y + gt_view_h - 42,
-                 "Ctrl+C stops the program", 0x00EAF6FF);
+                 ui_str(UI_GTERM_STOP_HINT), 0x00EAF6FF);
     fb_draw_text(px + 12, gt_view_y + gt_view_h - 26,
-                 "Output is shown in this terminal window.", 0x008FB8D0);
+                 ui_str(UI_GTERM_OUTPUT_HINT), 0x008FB8D0);
 
     fb_present();
     fb_draw_cursor(mouse_x(), mouse_y());
@@ -263,11 +397,21 @@ void gui_term_tick(void)
         return;
 
     now = timer_ms();
-    if (now - gt_last_render < 16)
+    if (gt_last_render != 0 && now - gt_last_render < GT_RENDER_MS)
         return;
 
     gt_last_render = now;
     gt_dirty = 0;
+    gui_term_render();
+}
+
+void gui_term_flush(void)
+{
+    if (!gui_term_interactive || !gt_dirty)
+        return;
+
+    gt_dirty = 0;
+    gt_last_render = timer_ms();
     gui_term_render();
 }
 
@@ -292,7 +436,7 @@ static int gt_run_console_file(const char* filename)
 
     if (strcmp(gt_base_name(filename), "gui.nwo") == 0)
     {
-        gt_refuse("The GUI is already running.");
+        gt_refuse(ui_str(UI_GTERM_BUSY));
         return 0;
     }
 
@@ -318,11 +462,11 @@ static int gt_run_console_file(const char* filename)
     text_color = saved;
 
     if (cancelled)
-        gt_puts("\n[stopped by Ctrl+C]\n");
+        gt_puts(ui_str(UI_GTERM_STOPPED));
     else if (result < 0)
         gt_refuse("\nProgram failed.\n");
     else
-        gt_puts("\n[program finished]\n");
+        gt_puts(ui_str(UI_GTERM_STARTED));
 
     gt_dirty = 1;
     gt_last_render = 0;
@@ -386,6 +530,7 @@ static int gt_run(void)
 
     gt_in[0] = '\0';
     gt_in_len = 0;
+    gt_in_pos = 0;
 
     if (n == 0)
         return 0;
@@ -452,7 +597,7 @@ static int gt_run(void)
             p++;
         if (*p == '\0')
         {
-            gt_puts("Usage: run <file.nwo>\n");
+            gt_puts(ui_str(UI_GTERM_USAGE));
             text_color = saved;
             return 0;
         }
@@ -466,7 +611,7 @@ static int gt_run(void)
         }
         if (strcmp(base, "gui.nwo") == 0)
         {
-            gt_puts("The GUI is already running.\n");
+            gt_puts(ui_str(UI_GTERM_BUSY));
             text_color = saved;
             return 0;
         }
@@ -483,13 +628,15 @@ static int gt_run(void)
     if (strcmp(cmd, "rm -rf /") == 0 || strcmp(cmd, "rm /") == 0 ||
         strcmp(cmd, "rm disk/") == 0)
     {
-        gt_refuse("Refused.");
+        gt_refuse(ui_str(UI_GTERM_REFUSED));
         return 0;
     }
 
     gt_key_calls = 0;
     gui_term_capture = 1;
+    gui_term_interactive = 1;   /* console commands may read keys */
     shell_execute(cmd);
+    gui_term_interactive = 0;
     gui_term_capture = 0;
     text_color = saved;
 
@@ -509,6 +656,7 @@ static void gt_load_hist(void)
     }
     gt_in[i] = '\0';
     gt_in_len = i;
+    gt_in_pos = i;
 }
 
 int gui_term_shi(int op, int a)
@@ -520,19 +668,29 @@ int gui_term_shi(int op, int a)
         case 0: return gt_col > 0 ? gt_count : gt_count - 1;
         case 1:
             if (a < 0 || a >= gt_count) return 0x00EAF6FF;
-            return (int)(gt_rgb[a] ? gt_rgb[a] : 0x00EAF6FF);
+            return (int)(*gt_line_rgb(a) ? *gt_line_rgb(a) : 0x00EAF6FF);
         case 2: gt_reset(); return 0;
         case 3: return gt_in_len;
         case 4:
             if (a >= 32 && a <= 126 && gt_in_len < GT_IN - 1)
             {
-                gt_in[gt_in_len++] = (char)a;
+                for (int i = gt_in_len; i > gt_in_pos; --i)
+                    gt_in[i] = gt_in[i - 1];
+                gt_in[gt_in_pos] = (char)a;
+                gt_in_len++;
+                gt_in_pos++;
                 gt_in[gt_in_len] = '\0';
             }
             return gt_in_len;
         case 5:
-            if (gt_in_len > 0)
-                gt_in[--gt_in_len] = '\0';
+            if (gt_in_pos > 0)
+            {
+                for (int i = gt_in_pos - 1; i < gt_in_len - 1; ++i)
+                    gt_in[i] = gt_in[i + 1];
+                gt_in_len--;
+                gt_in_pos--;
+                gt_in[gt_in_len] = '\0';
+            }
             return gt_in_len;
         case 6: return gt_run();
         case 7:
@@ -554,20 +712,39 @@ int gui_term_shi(int op, int a)
                 gt_hist_pos = gt_hist_n;
                 gt_in[0] = '\0';
                 gt_in_len = 0;
+                gt_in_pos = 0;
             }
             return gt_in_len;
-        case 9: gt_in[0] = '\0'; gt_in_len = 0; return 0;
+        case 9: gt_in[0] = '\0'; gt_in_len = 0; gt_in_pos = 0; return 0;
+        case 14:
+            if (gt_in_pos > 0) gt_in_pos--;
+            return gt_in_pos;
+        case 15:
+            if (gt_in_pos < gt_in_len) gt_in_pos++;
+            return gt_in_pos;
+        case 16:
+            if (gt_in_pos < gt_in_len)
+            {
+                for (int i = gt_in_pos; i < gt_in_len - 1; ++i)
+                    gt_in[i] = gt_in[i + 1];
+                gt_in_len--;
+                gt_in[gt_in_len] = '\0';
+            }
+            return gt_in_len;
+        case 17: gt_in_pos = 0; return 0;
+        case 18: gt_in_pos = gt_in_len; return gt_in_len;
+        case 19: return gt_in_pos;
         case 10:
             if (a < 0 || a >= gt_count) return 0;
-            { int n = 0; while (gt_text[a][n]) n++; return n; }
+            { int n = 0; const char* text = gt_line_text(a); while (text[n]) n++; return n; }
         case 11:
             gt_reset();
             {
                 unsigned char saved = text_color;
                 text_color = TERM_COLOR_LIGHT_CYAN;
-                gt_puts("NwOS terminal - every console command work here.\n");
-                gt_puts("type help. PgUp/PgDn scroll, Up/Down history\n");
-                gt_puts("copyright (c) User0140155 NwOS\n\n");
+                gt_puts(ui_str(UI_GTERM_BANNER1));
+                gt_puts(ui_str(UI_GTERM_BANNER2));
+                gt_puts(ui_str(UI_GTERM_BANNER3));
                 text_color = saved;
             }
             return 0;
@@ -598,7 +775,7 @@ const char* gui_term_shs(int op, int a)
     {
         case 0:
             if (a < 0 || a >= gt_count) return "";
-            return gt_text[a];
+            return gt_line_text(a);
         case 1: return gt_in;
         case 2: return gt_edit_name;
         case 3: return fs_current_path();
@@ -611,12 +788,7 @@ const char* gui_term_shs(int op, int a)
 
             if (idx >= gt_count) return "";
             if (cols > GT_COLS) cols = GT_COLS;
-            while (k < cols && gt_text[idx][k] != '\0')
-            {
-                gt_tmp[k] = gt_text[idx][k];
-                k++;
-            }
-            gt_tmp[k] = '\0';
+            gt_copy_cells(gt_line_text(idx), gt_tmp, cols);
             return gt_tmp;
         }
         default: return "";

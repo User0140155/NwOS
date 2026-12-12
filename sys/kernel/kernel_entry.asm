@@ -42,6 +42,10 @@ multiboot_info_ptr: dd 0
 align 8
 usermode_kernel_rsp: dq 0
 
+global syscall_kernel_rsp
+syscall_kernel_rsp: dq 0
+syscall_user_rsp: dq 0
+
 section .text.start progbits alloc exec nowrite align=16
 bits 32
 
@@ -324,6 +328,24 @@ isr_common:
     pop rax
     add rsp, 16
     iretq
+
+; SYSCALL entry for native ELF programs. The kernel reuses the interrupt
+; frame layout so isr_dispatch() can handle both int 0x80 and syscall.
+global syscall_entry
+syscall_entry:
+    mov [rel syscall_user_rsp], rsp
+    mov rsp, [rel syscall_kernel_rsp]
+
+    push qword 0x1B
+    push qword [rel syscall_user_rsp]
+    push r11
+    push qword 0x23
+    push rcx
+    push qword 0
+    push qword 0x80
+
+    ; isr_common saves the general-purpose registers itself.
+    jmp isr_common
 
 global usermode_enter
 usermode_enter:

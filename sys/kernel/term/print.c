@@ -1,12 +1,13 @@
 #include "nwos_internal.h"
+#include "utf8.h"
 
 void print(const char* text)
 {
-    while (*text)
-    {
-        putchar_os(*text);
-        text++;
-    }
+    const char* cursor = text;
+    uint32_t cp = 0;
+
+    while (utf8_next(&cursor, &cp))
+        putchar_os(cp);
 }
 
 void set_color(unsigned char color)

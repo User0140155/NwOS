@@ -1,0 +1,52 @@
+#include <nwc.h>
+
+/* NwDoom - modular first-person demo for NwOS 2.0.0.
+ * State lives here; other modules reach it with `global`.
+ * Controls: arrows move/turn, SPACE fires the shotgun, ESC exits.
+ */
+
+1A main() {
+    1A map[64];
+    1A tex_ok[4];
+    1A zbuf[160];
+    1A mx[4];
+    1A my[4];
+    1A mhp[4];
+    1A mdead[4];
+    1A matk[4];
+    1A px = 384;
+    1A py = 384;
+    1A dir = 0;
+    1A hp = 100;
+    1A ammo = 50;
+    1A score = 0;
+    1A shot = 0;
+    1A tick = 0;
+    1A flash = 0;
+    1A key = 0;
+
+    call level_init();
+    call textures_init();
+    call player_reset();
+    call monsters_init();
+
+    while (1) {
+        key = nw::pollkey();
+        if (key == ESC) { break; }
+
+        call player_update(key);
+        call monsters_update();
+        call render_frame();
+        call monsters_draw();
+        call hud_draw();
+        call weapon_draw();
+        nw::flush();
+
+        if (shot > 0) { shot = shot - 1; }
+        if (flash > 0) { flash = flash - 1; }
+        tick = tick + 1;
+        sleep(16);
+    }
+
+    return 0;
+}

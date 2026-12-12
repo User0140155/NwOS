@@ -1,0 +1,106 @@
+<div class="related">
+    <strong>Related articles</strong>
+    <ul>
+        <li><a href="#installation">Installation</a></li>
+        <li><a href="#boot">Boot: GRUB, UEFI and legacy</a></li>
+        <li><a href="#nwc">NwC language</a></li>
+    </ul>
+</div>
+
+<p><strong>Install from scratch</strong> is a manual NwOS setup mode. Unlike the normal installer, it boots into a minimal live environment with <em>no preconfigured configs</em> and <em>no <code>kernel.elf</code></em> pre-created. You configure <code>/etc</code> yourself, choose the target disk, then install.</p>
+
+<div class="box note">
+    <span class="box-title">When to use this</span>
+    <p>Use this mode when you want full control over system configuration files (hostname, language, prompt, users/password) before the first install, or when learning how NwOS configuration works.</p>
+</div>
+
+<h2>1. Boot into scratch mode</h2>
+<ol>
+    <li>Boot from the NwOS ISO.</li>
+    <li>In the boot menu select <strong>Install from scratch (manual setup, no preconfigured configs)</strong>.</li>
+    <li>NwOS starts a live RAM environment. Existing disks are not modified until you run <code>install</code>.</li>
+</ol>
+
+<h2>2. Check disks</h2>
+<p>List available disks and pick the target one:</p>
+<pre><code>disks</code></pre>
+<p>You will use the disk letter (for example <code>C</code>, <code>D</code>) in <code>/installation/disk.conf</code>.</p>
+
+<h2>3. Configure /etc</h2>
+<p>Configs are real files in <code>/etc/</code> (like Linux). Create/edit them with <code>edit</code> or <code>write</code>.</p>
+
+<h3>/etc/hostname/hostname</h3>
+<p>Computer name (used in prompt):</p>
+<pre><code>mkdir etc
+mkdir etc/hostname
+write /etc/hostname/hostname nwos</code></pre>
+<p>Example content:</p>
+<pre><code>nwos</code></pre>
+
+<h3>/etc/lang/lang</h3>
+<p>System language. Use <code>en</code> (English), <code>ru</code> (Russian) or <code>ua</code> (Ukrainian), depending on what you want:</p>
+<pre><code>mkdir etc/lang
+write /etc/lang/lang en</code></pre>
+
+<h3>/etc/color/color</h3>
+<p>Default text/output color. <code>0</code> means light gray (default). You can also use a color name/number.</p>
+<pre><code>mkdir etc/color
+write /etc/color/color 0</code></pre>
+
+<h3>/etc/prompt/prompt</h3>
+<p>Shell prompt template. Default:</p>
+<pre><code>usr@nwos~$</code></pre>
+<p>Where <code>usr</code> is the current user name and <code>nwos</code> is the hostname. <code>~</code> is replaced with the current path.</p>
+<pre><code>mkdir etc/prompt
+write /etc/prompt/prompt usr@nwos~$</code></pre>
+
+<h3>/etc/passwd/passwd</h3>
+<p>User/auth config. Minimal example:</p>
+<pre><code>mkdir etc/passwd
+write /etc/passwd/passwd user=user
+</code></pre>
+<p>Full format (key=value lines):</p>
+<pre><code>user=user
+root_salt=
+root_hash=
+require_login=0</code></pre>
+<p><code>require_login=1</code> enables login. Password hash/salt are normally set by the system password/setup flow; for a simple scratch install you can keep login disabled (<code>require_login=0</code>).</p>
+
+<div class="box warning">
+    <span class="box-title">Note</span>
+    <p>In scratch mode, the system does not pre-create these configs for you. Missing values fall back to defaults, but you should create the files you need before installing.</p>
+</div>
+
+<h2>4. Create installation config</h2>
+<p>Create the installation directory and disk config:</p>
+<pre><code>mkdir installation
+write /installation/disk.conf ondisk=C</code></pre>
+<p>Replace <code>C</code> with the disk letter you want to install to (from <code>disks</code>).</p>
+
+<p>Example <code>/installation/disk.conf</code>:</p>
+<pre><code>ondisk=C</code></pre>
+
+<h2>5. Run install</h2>
+<pre><code>install</code></pre>
+<p>The installer will ask for confirmation (type <code>INSTALL</code>). It installs NwOS into free MBR space and preserves existing partitions. After success, reboot and boot from disk.</p>
+
+<div class="box warning">
+    <span class="box-title">Important</span>
+    <p>The <code>install</code> command works only in <strong>Install from scratch</strong> boot mode. In normal/live installed mode it is disabled.</p>
+</div>
+
+<h2>What gets installed</h2>
+<ul>
+    <li>NwFS system partition with the root filesystem.</li>
+    <li>Kernel files (<code>/sys/kernel.elf</code> and <code>/sys/kernel/kernel.elf</code>).</li>
+    <li>Your <code>/etc</code> configuration files (the ones you configured before running <code>install</code>).</li>
+    <li>System folders including <code>/sys/kernel/</code> and <code>/sys/rootfs/</code>.</li>
+</ul>
+
+<h2>Troubleshooting</h2>
+<ul>
+    <li><strong>"Missing /installation/disk.conf..."</strong> - create <code>/installation/disk.conf</code> with <code>ondisk=C</code>.</li>
+    <li><strong>"Target disk not found"</strong> - run <code>disks</code> and use the correct letter.</li>
+    <li><strong>"Cannot safely install..."</strong> - the disk needs free MBR space / partition slots.</li>
+    <li><strong>No prompt/hostname after install</strong> - check <code>/etc/hostname/hostname</code> and <code>/etc/prompt/prompt</code>.</li>
+</ul>

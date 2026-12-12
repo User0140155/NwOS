@@ -173,7 +173,8 @@ static uint64_t *mmu_alloc_table(void)
     return (uint64_t *)(uintptr_t)phys;
 }
 
-uint64_t mmu_create_user_space(uint64_t phys, uint64_t size)
+static uint64_t mmu_create_user_space_range(uint64_t phys, uint64_t size,
+                                             uint64_t vaddr)
 {
     if (size == 0)
         return 0;
@@ -184,17 +185,16 @@ uint64_t mmu_create_user_space(uint64_t phys, uint64_t size)
     if (!upml4)
         return 0;
 
-    /* Copy kernel top-level mappings (identity map). All remain supervisor-only
-       unless we explicitly mark a user range below. */
+    /* Copy kernel top-level mappings (identity map). */
     for (int i = 0; i < 512; ++i)
         upml4[i] = kpml4[i];
 
-    uint64_t start = mmu_align_down(phys, MMU_4K_SIZE);
-    uint64_t end = phys + size;
-    if (end < phys) end = UINT64_MAX;
-    end = mmu_align_up(end, MMU_4K_SIZE);
+    uint64_t start = mmu_align_down(vaddr, MMU_4K_SIZE);
+    uint64_t end = mmu_align_up(vaddr + size, MMU_4K_SIZE);
+    if (end < vaddr) end = UINT64_MAX;
 
     for (uint64_t addr = start; addr < end; addr += MMU_4K_SIZE) {
+        uint64_t paddr = phys + (addr - start);
         uint64_t i4 = (addr >> 39) & 0x1FFull;
         uint64_t i3 = (addr >> 30) & 0x1FFull;
         uint64_t i2 = (addr >> 21) & 0x1FFull;
@@ -208,13 +208,13 @@ uint64_t mmu_create_user_space(uint64_t phys, uint64_t size)
         if (!(ke3 & MMU_PAGE_PRESENT))
             return 0;
 
-        /* Duplicate PDPT for this PML4 entry if still shared */
+        /* Duplicate PDPT for this PML4 entry if still shared. */
         uint64_t ue4 = upml4[i4];
         uint64_t *updpt;
         if ((ue4 & MMU_PAGE_MASK) == (ke4 & MMU_PAGE_MASK)) {
             updpt = mmu_alloc_table();
             if (!updpt) return 0;
-            for (int j = 0; j < 512; ++j) updpt[j] = kpdpt[j];
+            for (int k = 0; k < 512; ++k) updpt[k] = kpdpt[k];
             upml4[i4] = ((uint64_t)(uintptr_t)updpt & MMU_PAGE_MASK) |
                         (ke4 & 0xFFFull) | MMU_PAGE_USER;
             ue4 = upml4[i4];
@@ -224,9 +224,8 @@ uint64_t mmu_create_user_space(uint64_t phys, uint64_t size)
         }
 
         if (ke3 & MMU_PAGE_PS) {
-            /* 1GiB page: cannot safely isolate without splitting; mark user for this range */
-            updpt[i3] = ke3 | MMU_PAGE_USER;
-            continue;
+            /* 1 GiB pages are not supported for explicit user mappings. */
+            return 0;
         }
 
         uint64_t *kpd = (uint64_t *)(uintptr_t)(ke3 & MMU_PAGE_MASK);
@@ -234,13 +233,13 @@ uint64_t mmu_create_user_space(uint64_t phys, uint64_t size)
         if (!(ke2 & MMU_PAGE_PRESENT))
             return 0;
 
-        /* Duplicate PD for this PDPT entry if still shared */
+        /* Duplicate PD for this PDPT entry if still shared. */
         uint64_t ue3 = updpt[i3];
         uint64_t *upd;
         if ((ue3 & MMU_PAGE_MASK) == (ke3 & MMU_PAGE_MASK)) {
             upd = mmu_alloc_table();
             if (!upd) return 0;
-            for (int j = 0; j < 512; ++j) upd[j] = kpd[j];
+            for (int k = 0; k < 512; ++k) upd[k] = kpd[k];
             updpt[i3] = ((uint64_t)(uintptr_t)upd & MMU_PAGE_MASK) |
                         (ke3 & 0xFFFull) | MMU_PAGE_USER;
             ue3 = updpt[i3];
@@ -250,53 +249,55 @@ uint64_t mmu_create_user_space(uint64_t phys, uint64_t size)
         }
 
         uint64_t ue2 = upd[i2];
+        uint64_t *upt;
         if (ke2 & MMU_PAGE_PS) {
-            /* If already split in our user space, reuse the PT. */
             if (!(ue2 & MMU_PAGE_PS) &&
                 (ue2 & MMU_PAGE_MASK) != (ke2 & MMU_PAGE_MASK) &&
                 (ue2 & MMU_PAGE_PRESENT)) {
-                uint64_t *upt = (uint64_t *)(uintptr_t)(ue2 & MMU_PAGE_MASK);
+                upt = (uint64_t *)(uintptr_t)(ue2 & MMU_PAGE_MASK);
                 upd[i2] = ue2 | MMU_PAGE_USER;
-                upt[i1] |= MMU_PAGE_USER;
-                continue;
+            } else {
+                uint64_t base2m = ke2 & MMU_PAGE_MASK & ~0x1FFFFFull;
+                uint64_t flags_keep = (ke2 & ~MMU_PAGE_MASK) & ~MMU_PAGE_PS;
+                upt = mmu_alloc_table();
+                if (!upt) return 0;
+                for (uint64_t k = 0; k < 512ull; ++k) {
+                    uint64_t page = base2m + k * MMU_4K_SIZE;
+                    upt[k] = (page & MMU_PAGE_MASK) | flags_keep |
+                             MMU_PAGE_PRESENT | MMU_PAGE_RW;
+                }
+                upd[i2] = ((uint64_t)(uintptr_t)upt & MMU_PAGE_MASK) |
+                          (flags_keep & 0xFFFULL) |
+                          MMU_PAGE_PRESENT | MMU_PAGE_RW | MMU_PAGE_USER;
             }
-
-            /* Split 2MiB page into 4KiB pages to avoid granting user access to
-               unrelated memory in the same 2MiB region. */
-            uint64_t base2m = ke2 & MMU_PAGE_MASK & ~0x1FFFFFull; /* 2M-aligned phys base */
-            uint64_t flags_keep = (ke2 & ~MMU_PAGE_MASK) & ~MMU_PAGE_PS; /* preserve NX/cache/low flags */
-            uint64_t *upt = mmu_alloc_table();
-            if (!upt) return 0;
-            for (uint64_t j = 0; j < 512ull; ++j) {
-                uint64_t paddr = base2m + j * MMU_4K_SIZE;
-                uint64_t pte = (paddr & MMU_PAGE_MASK) | flags_keep;
-                pte |= MMU_PAGE_PRESENT | MMU_PAGE_RW;
-                upt[j] = pte;
-            }
-            /* replace PD entry with pointer to PT (no PS) */
-            upd[i2] = ((uint64_t)(uintptr_t)upt & MMU_PAGE_MASK) |
-                      (flags_keep & 0xFFFULL) | MMU_PAGE_PRESENT | MMU_PAGE_RW | MMU_PAGE_USER;
-            /* mark the specific 4k page user-accessible */
-            upt[i1] |= MMU_PAGE_USER;
-            continue;
-        }
-
-        uint64_t *kpt = (uint64_t *)(uintptr_t)(ke2 & MMU_PAGE_MASK);
-        uint64_t ue2_cur = upd[i2];
-        uint64_t *upt;
-        if ((ue2_cur & MMU_PAGE_MASK) == (ke2 & MMU_PAGE_MASK)) {
-            upt = mmu_alloc_table();
-            if (!upt) return 0;
-            for (int j = 0; j < 512; ++j) upt[j] = kpt[j];
-            upd[i2] = ((uint64_t)(uintptr_t)upt & MMU_PAGE_MASK) |
-                      (ke2 & 0xFFFull) | MMU_PAGE_USER;
         } else {
-            upt = (uint64_t *)(uintptr_t)(ue2_cur & MMU_PAGE_MASK);
-            upd[i2] = ue2_cur | MMU_PAGE_USER;
+            uint64_t *kpt = (uint64_t *)(uintptr_t)(ke2 & MMU_PAGE_MASK);
+            if ((ue2 & MMU_PAGE_MASK) == (ke2 & MMU_PAGE_MASK)) {
+                upt = mmu_alloc_table();
+                if (!upt) return 0;
+                for (int k = 0; k < 512; ++k) upt[k] = kpt[k];
+                upd[i2] = ((uint64_t)(uintptr_t)upt & MMU_PAGE_MASK) |
+                          (ke2 & 0xFFFull) | MMU_PAGE_USER;
+            } else {
+                upt = (uint64_t *)(uintptr_t)(ue2 & MMU_PAGE_MASK);
+                upd[i2] = ue2 | MMU_PAGE_USER;
+            }
         }
 
-        upt[i1] |= MMU_PAGE_USER;
+        /* Map this explicit virtual page to the user block. */
+        upt[i1] = (paddr & MMU_PAGE_MASK) |
+                  MMU_PAGE_PRESENT | MMU_PAGE_RW | MMU_PAGE_USER;
     }
 
     return (uint64_t)(uintptr_t)upml4;
+}
+
+uint64_t mmu_create_user_space(uint64_t phys, uint64_t size)
+{
+    return mmu_create_user_space_range(phys, size, phys);
+}
+
+uint64_t mmu_create_user_space_at(uint64_t phys, uint64_t size, uint64_t vaddr)
+{
+    return mmu_create_user_space_range(phys, size, vaddr);
 }

@@ -8,8 +8,20 @@ static unsigned char fs_ram_static[FS_RAM_LBAS * 512];
 
 uint16_t current_dir = 0;
 
+int fs_view_root = 0;
+
 int fs_current_drive = 0;
 int fs_quiet = 0;
+
+void fs_view_reset(void)
+{
+    fs_view_root = 0;
+}
+
+int fs_view_is_base(void)
+{
+    return fs_view_root == 0;
+}
 
 int fs_ram_mode = 0;
 unsigned int fs_part_lba = 0;

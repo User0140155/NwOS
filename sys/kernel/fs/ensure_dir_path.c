@@ -90,6 +90,7 @@ int fs_find(const char* name)
     {
         if (directory[i].used &&
             directory[i].parent == current_dir &&
+            !fs_entry_hidden(i) &&
             strcmp(directory[i].name, name) == 0)
         {
             return i;

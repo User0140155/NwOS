@@ -271,6 +271,29 @@ static ValueType parse_type(Parser* parser)
     return TYPE_UNKNOWN;
 }
 static ASTNode* parse_expression(Parser* parser);
+
+/* Accepts either "value" or "name=value" inside a call argument list. */
+static ASTNode* parse_call_argument(Parser* parser)
+{
+    if (parser_is(parser, TOKEN_IDENTIFIER) &&
+        parser_peek_type(parser) == TOKEN_ASSIGN)
+    {
+        char* aname = copy_text(parser->current.text);
+        ASTNode* arg;
+
+        parser_advance(parser);
+        parser_advance(parser); /* = */
+
+        arg = ast_new(AST_ASSIGNMENT, parser->current.line,
+                      parser->current.column);
+        arg->text = aname;
+        arg->child = parse_expression(parser);
+        return arg;
+    }
+
+    return parse_expression(parser);
+}
+
 static ASTNode* parse_statement(Parser* parser);
 static ASTNode* parse_block(Parser* parser);
 static ASTNode* parse_low_call(Parser* parser, int expect_semicolon);
@@ -482,6 +505,8 @@ static ASTNode* parse_primary(Parser* parser)
             if (strcmp(name, "mouse_x") == 0 ||
                 strcmp(name, "mouse_y") == 0 ||
                 strcmp(name, "mouse_buttons") == 0 ||
+                strcmp(name, "sin") == 0 ||
+                strcmp(name, "cos") == 0 ||
                 strcmp(name, "pollkey") == 0 ||
                 strcmp(name, "fs_count") == 0 ||
                 strcmp(name, "fs_name") == 0 ||
@@ -492,6 +517,15 @@ static ASTNode* parse_primary(Parser* parser)
                 strcmp(name, "uptime_sec") == 0 ||
                 strcmp(name, "disk_used_kb") == 0 ||
                 strcmp(name, "disk_files") == 0 ||
+                strcmp(name, "image") == 0 ||
+                strcmp(name, "disk_count") == 0 ||
+                strcmp(name, "disk_letter") == 0 ||
+                strcmp(name, "disk_total_mb") == 0 ||
+                strcmp(name, "disk_used_percent") == 0 ||
+                strcmp(name, "disk_free_mb") == 0 ||
+                strcmp(name, "disk_has_fs") == 0 ||
+                strcmp(name, "drive_enter") == 0 ||
+                strcmp(name, "disk_model") == 0 ||
                 strcmp(name, "poweroff") == 0 ||
                 strcmp(name, "reboot") == 0 ||
                 strcmp(name, "wallpaper") == 0 ||
@@ -511,11 +545,24 @@ static ASTNode* parse_primary(Parser* parser)
             strcmp(name, "orb") == 0 ||
             strcmp(name, "ellipse") == 0 ||
             strcmp(name, "bubble") == 0 ||
+            strcmp(name, "tri") == 0 ||
+            strcmp(name, "cube3d") == 0 ||
+            strcmp(name, "line3d") == 0 ||
+            strcmp(name, "pyramid3d") == 0 ||
+            strcmp(name, "texload") == 0 ||
+            strcmp(name, "texrect") == 0 ||
+            strcmp(name, "texcol") == 0 ||
+            strcmp(name, "texcolw") == 0 ||
             strcmp(name, "shi") == 0 ||
             strcmp(name, "shs") == 0 ||
                 strcmp(name, "fs_create") == 0 ||
                 strcmp(name, "fs_delete") == 0 ||
                 strcmp(name, "fs_write") == 0 ||
+                strcmp(name, "etc") == 0 ||
+                strcmp(name, "etc_file") == 0 ||
+                strcmp(name, "file_write") == 0 ||
+                strcmp(name, "file_read") == 0 ||
+                strcmp(name, "mkdir_p") == 0 ||
                 strcmp(name, "fs_mkdir") == 0 ||
                 strcmp(name, "fs_rename") == 0 ||
                 strcmp(name, "fs_props") == 0 ||
@@ -555,11 +602,7 @@ static ASTNode* parse_primary(Parser* parser)
                     while (!parser_is(parser, TOKEN_RPAREN) &&
                            !parser_is(parser, TOKEN_EOF))
                     {
-                        ast_append(
-                            &first,
-                            &last,
-                            parse_expression(parser)
-                        );
+                        ast_append(&first, &last, parse_call_argument(parser));
 
                         if (!parser_match(parser, TOKEN_COMMA))
                             break;
@@ -612,11 +655,7 @@ static ASTNode* parse_primary(Parser* parser)
             while (!parser_is(parser, TOKEN_RPAREN) &&
                    !parser_is(parser, TOKEN_EOF))
             {
-                ast_append(
-                    &first,
-                    &last,
-                    parse_expression(parser)
-                );
+                ast_append(&first, &last, parse_call_argument(parser));
 
                 if (!parser_match(parser, TOKEN_COMMA))
                     break;
@@ -1286,6 +1325,53 @@ static ASTNode* parse_variable(Parser* parser)
     return parse_variable_ex(parser, 1);
 }
 
+static ASTNode* parse_3a_statement(Parser* parser)
+{
+    /* 3A name = nw::etc("/etc/program/"); */
+    /* 3A filenew = "background" -> new_etc */
+    ASTNode* node;
+    int line = parser->current.line;
+    int column = parser->current.column;
+    parser_advance(parser); /* consume 3A */
+    if (!parser_is(parser, TOKEN_IDENTIFIER))
+    {
+        parser_error(parser, "expected name after 3A");
+        return NULL;
+    }
+    node = ast_new(AST_VARIABLE_DECLARATION, line, column);
+    node->value_type = TYPE_STRING;
+    node->text = copy_text(parser->current.text);
+    parser_advance(parser);
+    if (!parser_match(parser, TOKEN_ASSIGN))
+    {
+        parser_error(parser, "expected '=' in 3A declaration");
+        return node;
+    }
+
+    /* Special: "filename" -> etcHandle  => creates/selects etc file path */
+    if (parser_is(parser, TOKEN_STRING) && parser_peek_type(parser) == TOKEN_ARROW)
+    {
+        ASTNode* call = ast_new(AST_CALL, parser->current.line, parser->current.column);
+        call->text = copy_text("nw::etc_file");
+        /* arg1: filename */
+        call->child = parse_expression(parser); /* consumes string */
+        if (parser_is(parser, TOKEN_ARROW)) parser_advance(parser);
+        /* arg2: etc handle/path */
+        if (call->child)
+            call->child->next = parse_expression(parser);
+        node->child = call;
+    }
+    else
+    {
+        node->child = parse_expression(parser);
+    }
+
+    /* optional: allow `file.write(...)` style on next line handled as normal statement;
+       but also support 3A name -> handle (no =) form? not needed */
+    parser_match(parser, TOKEN_SEMICOLON);
+    return node;
+}
+
 static int parse_nw_endl(Parser* parser)
 {
     if (!parser_is(parser, TOKEN_NAMESPACE))
@@ -1740,7 +1826,7 @@ static ASTNode* parse_nw_statement(Parser* parser)
             while (!parser_is(parser, TOKEN_RPAREN) &&
                    !parser_is(parser, TOKEN_EOF))
             {
-                ast_append(&first, &last, parse_expression(parser));
+                ast_append(&first, &last, parse_call_argument(parser));
                 if (!parser_match(parser, TOKEN_COMMA))
                     break;
             }
@@ -1755,6 +1841,9 @@ static ASTNode* parse_nw_statement(Parser* parser)
         if (strcmp(name, "mouse_x") == 0 ||
             strcmp(name, "mouse_y") == 0 ||
             strcmp(name, "mouse_buttons") == 0 ||
+            strcmp(name, "sin") == 0 ||
+            strcmp(name, "cos") == 0 ||
+            strcmp(name, "pollkey") == 0 ||
             strcmp(name, "fs_count") == 0 ||
             strcmp(name, "fs_name")  == 0 ||
             strcmp(name, "fs_type")  == 0 ||
@@ -1764,6 +1853,15 @@ static ASTNode* parse_nw_statement(Parser* parser)
             strcmp(name, "uptime_sec") == 0 ||
             strcmp(name, "disk_used_kb") == 0 ||
             strcmp(name, "disk_files") == 0 ||
+            strcmp(name, "image") == 0 ||
+            strcmp(name, "disk_count") == 0 ||
+            strcmp(name, "disk_letter") == 0 ||
+            strcmp(name, "disk_total_mb") == 0 ||
+            strcmp(name, "disk_used_percent") == 0 ||
+            strcmp(name, "disk_free_mb") == 0 ||
+            strcmp(name, "disk_has_fs") == 0 ||
+            strcmp(name, "drive_enter") == 0 ||
+            strcmp(name, "disk_model") == 0 ||
             strcmp(name, "poweroff") == 0 ||
             strcmp(name, "reboot") == 0 ||
             strcmp(name, "wallpaper") == 0 ||
@@ -1783,6 +1881,14 @@ static ASTNode* parse_nw_statement(Parser* parser)
             strcmp(name, "orb") == 0 ||
             strcmp(name, "ellipse") == 0 ||
             strcmp(name, "bubble") == 0 ||
+            strcmp(name, "tri") == 0 ||
+            strcmp(name, "cube3d") == 0 ||
+            strcmp(name, "line3d") == 0 ||
+            strcmp(name, "pyramid3d") == 0 ||
+            strcmp(name, "texload") == 0 ||
+            strcmp(name, "texrect") == 0 ||
+            strcmp(name, "texcol") == 0 ||
+            strcmp(name, "texcolw") == 0 ||
             strcmp(name, "shi") == 0 ||
             strcmp(name, "shs") == 0 ||
             strcmp(name, "fs_create") == 0 ||
@@ -1818,7 +1924,7 @@ static ASTNode* parse_nw_statement(Parser* parser)
         ASTNode* first = NULL; ASTNode* last = NULL;
         while (!parser_is(parser, TOKEN_RPAREN) && !parser_is(parser, TOKEN_EOF))
         {
-            ast_append(&first, &last, parse_expression(parser));
+            ast_append(&first, &last, parse_call_argument(parser));
             if (!parser_match(parser, TOKEN_COMMA)) break;
         }
         parser_expect(parser, TOKEN_RPAREN);
@@ -1885,6 +1991,11 @@ static ASTNode* parse_nw_statement(Parser* parser)
         );
 
         return node;
+    }
+
+    if (parser_is(parser, TOKEN_3A))
+    {
+        return parse_3a_statement(parser);
     }
 
     if (parser_is(parser, TOKEN_LINE))

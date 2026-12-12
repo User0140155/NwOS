@@ -7,7 +7,7 @@
 
 void print(const char* text);
 void read_line(char* buffer, int max);
-void putchar_os(char c);
+void putchar_os(uint32_t c);
 int random_range(int min, int max);
 int read_int(void);
 void sleep(unsigned int ms);

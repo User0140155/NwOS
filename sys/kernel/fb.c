@@ -1,6 +1,11 @@
 #include "fb.h"
 #include "char_symbol.h"
+#include "font8x8_cyrillic.h"
 #include "wallpaper_data.h"
+#include "image/img_decoder.h"
+#include "utf8.h"
+
+#define NW_IMAGE_TRANSPARENT_VALUE NW_IMAGE_TRANSPARENT
 
 extern uint32_t multiboot_info_ptr;
 
@@ -162,6 +167,22 @@ static const uint8_t* fb_glyph_for(unsigned char c) {
         return symbol;
 
     return font8x8_basic[c & 0x7F];
+}
+
+static const uint8_t* fb_glyph_for_cp(uint32_t cp) {
+    if (cp >= 0x400u && cp < 0x500u) {
+        const uint8_t* glyph = font8x8_cyrillic[cp - 0x400u];
+        int blank = 1;
+        for (int i = 0; i < 8; i++)
+            if (glyph[i]) { blank = 0; break; }
+        if (!blank)
+            return glyph;
+    }
+
+    if (cp < 0x80u)
+        return fb_glyph_for((unsigned char)cp);
+
+    return font8x8_basic['?'];
 }
 
 static uint32_t vga_to_rgb(uint8_t color) {
@@ -405,7 +426,7 @@ static void fb_fill_rect(int x0, int y0, int x1, int y1, uint32_t rgb) {
 }
 static void fb_draw_char_box_fast_impl(
     int x0, int y0, int x1, int y1,
-    char c, uint8_t color, int transparent)
+    uint32_t c, uint8_t color, int transparent)
 {
     if (!fb_addr || x1 <= x0 || y1 <= y0)
         return;
@@ -423,7 +444,7 @@ static void fb_draw_char_box_fast_impl(
 
     const uint32_t fg = fb_pack_rgb(vga_to_rgb(color & 0x0F));
     const uint32_t bg = fb_pack_rgb(vga_to_rgb((color >> 4) & 0x0F));
-    const uint8_t *glyph = fb_glyph_for((uint8_t)c);
+    const uint8_t *glyph = fb_glyph_for_cp(c);
 
     uint64_t x_acc_start = (uint64_t)(clip_x0 - x0) * 8u;
     unsigned int sx_start = (unsigned int)(x_acc_start / (unsigned int)w);
@@ -455,11 +476,11 @@ static void fb_draw_char_box_fast_impl(
     }
 }
 
-void fb_draw_char_box(int x0, int y0, int x1, int y1, char c, uint8_t color)
+void fb_draw_char_box(int x0, int y0, int x1, int y1, uint32_t c, uint8_t color)
 {
     fb_draw_char_box_fast_impl(x0, y0, x1, y1, c, color, 0);
 }
-void fb_draw_char_box_transparent(int x0, int y0, int x1, int y1, char c, uint8_t color)
+void fb_draw_char_box_transparent(int x0, int y0, int x1, int y1, uint32_t c, uint8_t color)
 {
     fb_draw_char_box_fast_impl(x0, y0, x1, y1, c, color, 1);
 }
@@ -489,6 +510,124 @@ void fb_draw_image(int x, int y, const uint16_t* data, int width, int height) {
                            (((g << 2) | (g >> 4)) << 8) |
                            ((b << 3) | (b >> 2));
             dst_row[px] = fb_pack_rgb(rgb);
+        }
+    }
+}
+
+/* Draw an RGB565 image, skipping pixels marked as fully transparent. */
+void fb_draw_image_transparent(int x, int y, const uint16_t* data, int width, int height) {
+    if (!fb_addr || !data || width <= 0 || height <= 0)
+        return;
+
+    for (int j = 0; j < height; ++j) {
+        int py = y + j;
+        if (py < 0 || py >= (int)fb_height)
+            continue;
+
+        const uint16_t *src_row = data + (uint64_t)(unsigned int)j * (unsigned int)width;
+        uint32_t *dst_row = (uint32_t *)((uint8_t *)fb_addr + (uint64_t)(unsigned int)py * fb_pitch);
+
+        for (int i = 0; i < width; ++i) {
+            int px = x + i;
+            if (px < 0 || px >= (int)fb_width)
+                continue;
+
+            uint16_t p = src_row[i];
+            if (p == NW_IMAGE_TRANSPARENT_VALUE)
+                continue;
+
+            uint32_t r = (p >> 11) & 0x1Fu;
+            uint32_t g = (p >> 5) & 0x3Fu;
+            uint32_t b = p & 0x1Fu;
+            uint32_t rgb = (((r << 3) | (r >> 2)) << 16) |
+                           (((g << 2) | (g >> 4)) << 8) |
+                           ((b << 3) | (b >> 2));
+            dst_row[px] = fb_pack_rgb(rgb);
+        }
+    }
+}
+
+/* Draw an RGB565 texture scaled into a rectangle. Used by NwDoom for
+ * user-provided floor/grass pictures stored as .png/.jpg files. */
+void fb_draw_tex_rect(int x, int y, int w, int h,
+                      const uint16_t* tex, int tw, int th)
+{
+    if (!fb_addr || !tex || tw <= 0 || th <= 0 || w <= 0 || h <= 0)
+        return;
+
+    for (int j = 0; j < h; ++j)
+    {
+        int py = y + j;
+        if (py < 0 || py >= (int)fb_height) continue;
+
+        int sy = (uint64_t)j * (unsigned int)th / (unsigned int)h;
+        const uint16_t* src_row = tex + (uint64_t)(unsigned int)sy * (unsigned int)tw;
+        uint32_t* dst_row = (uint32_t*)((uint8_t*)fb_addr +
+                                        (uint64_t)(unsigned int)py * fb_pitch);
+
+        for (int i = 0; i < w; ++i)
+        {
+            int px = x + i;
+            if (px < 0 || px >= (int)fb_width) continue;
+
+            int sx = (uint64_t)i * (unsigned int)tw / (unsigned int)w;
+            uint16_t p = src_row[sx];
+            uint32_t r = (p >> 11) & 0x1Fu;
+            uint32_t g = (p >> 5) & 0x3Fu;
+            uint32_t b = p & 0x1Fu;
+            uint32_t rgb = (((r << 3) | (r >> 2)) << 16) |
+                           (((g << 2) | (g >> 4)) << 8) |
+                           ((b << 3) | (b >> 2));
+            dst_row[px] = fb_pack_rgb(rgb);
+        }
+    }
+}
+
+/* One vertical wall slice: texture column `u` stretched to `h` pixels,
+ * optionally darkened by `shade` (0..256) for distance fog. */
+void fb_draw_tex_column(int x, int y, int h,
+                        const uint16_t* tex, int u, int shade)
+{
+    fb_draw_tex_column_w(x, y, 1, h, tex, u, shade);
+}
+
+/* Same as above, but repeats the column across `w` screen pixels. This is
+ * what a raycaster wall slice needs: a single texel column is far too thin
+ * and looks like a vertical line. */
+void fb_draw_tex_column_w(int x, int y, int w, int h,
+                          const uint16_t* tex, int u, int shade)
+{
+    if (!fb_addr || !tex || w <= 0 || h <= 0 || u < 0 || u >= 64)
+        return;
+    if (shade < 0) shade = 0;
+    if (shade > 256) shade = 256;
+
+    for (int j = 0; j < h; ++j)
+    {
+        int py = y + j;
+        if (py < 0 || py >= (int)fb_height) continue;
+
+        int sy = (uint64_t)j * 64u / (unsigned int)h;
+        uint16_t p = tex[(uint64_t)(unsigned int)sy * 64u + (unsigned int)u];
+        uint32_t r = (p >> 11) & 0x1Fu;
+        uint32_t g = (p >> 5) & 0x3Fu;
+        uint32_t b = p & 0x1Fu;
+
+        r = (r * (unsigned int)shade) >> 8;
+        g = (g * (unsigned int)shade) >> 8;
+        b = (b * (unsigned int)shade) >> 8;
+
+        uint32_t rgb = (((r << 3) | (r >> 2)) << 16) |
+                       (((g << 2) | (g >> 4)) << 8) |
+                       ((b << 3) | (b >> 2));
+        uint32_t packed = fb_pack_rgb(rgb);
+        uint32_t* dst_row = (uint32_t*)((uint8_t*)fb_addr +
+                                        (uint64_t)(unsigned int)py * fb_pitch);
+
+        for (int i = 0; i < w; ++i)
+        {
+            int px = x + i;
+            if (px >= 0 && px < (int)fb_width) dst_row[px] = packed;
         }
     }
 }
@@ -788,6 +927,31 @@ void fb_present(void) {
     unsigned long long start = timer_us();
 
     fb_cursor_valid = 0;
+
+    if (fb_width == fb_hw_width && fb_height == fb_hw_height)
+    {
+        uint32_t words = fb_hw_width;
+
+        for (uint32_t y = 0; y < fb_hw_height; ++y)
+        {
+            uint64_t* dst = (uint64_t*)((uint8_t*)fb_hw_addr +
+                (uint64_t)y * fb_hw_pitch);
+            uint64_t* src = (uint64_t*)((uint8_t*)fb_backbuffer_pixels +
+                (uint64_t)y * fb_pitch);
+            uint32_t x = 0;
+
+            for (; x + 1 < words; x += 2)
+                *dst++ = *src++;
+
+            if (x < words)
+                *(uint32_t*)dst = *(uint32_t*)src;
+        }
+
+        fb_cursor_draw_overlay();
+        fb_present_us += timer_us() - start;
+        return;
+    }
+
     for (uint32_t y = 0; y < fb_hw_height; ++y) {
         uint32_t src_y = (uint32_t)(((uint64_t)y * fb_height) / fb_hw_height);
         uint32_t *dst = (uint32_t*)((uint8_t*)fb_hw_addr + (uint64_t)y * fb_hw_pitch);
@@ -955,21 +1119,210 @@ void fb_draw_cube_default(uint32_t color) {
 
     fb_draw_cube(x, y, size, color);
 }
+/* ------------------------------------------------------------------ */
+/* 3D / geometry primitives                                             */
+/* ------------------------------------------------------------------ */
+
+/* Fixed-point sine table: 256 entries, value = sin(i*2pi/256)*256. */
+static const short fb_sin256[64] = {
+      0,  25,  50,  75,  99, 123, 146, 168,
+    189, 209, 227, 243, 256, 267, 277, 284,
+    289, 292, 293, 292, 289, 284, 277, 267,
+    256, 243, 227, 209, 189, 168, 146, 123,
+     99,  75,  50,  25,   0, -25, -50, -75,
+    -99,-123,-146,-168,-189,-209,-227,-243,
+   -256,-267,-277,-284,-289,-292,-293,-292,
+   -289,-284,-277,-267,-256,-243,-227,-209,
+   -189,-168,-146,-123, -99, -75, -50, -25
+};
+
+static int fb_sin(int deg)
+{
+    int i = deg % 360;
+    if (i < 0) i += 360;
+    i = (i * 256) / 360;
+    int q = i >> 6;
+    int r = i & 63;
+    int a = fb_sin256[q];
+    int b = fb_sin256[(q + 1) & 63];
+    return a + ((b - a) * r) / 64;
+}
+
+static int fb_cos(int deg)
+{
+    return fb_sin(deg + 90);
+}
+
+/* Public fixed-point trigonometry for NwC (result = sin/cos * 256). */
+int fb_sin_deg(int deg) { return fb_sin(deg); }
+int fb_cos_deg(int deg) { return fb_cos(deg); }
+
+/* Scanline triangle fill (flat color). */
+void fb_draw_tri(int x0, int y0, int x1, int y1, int x2, int y2, uint32_t color)
+{
+    int miny = y0, maxy = y0;
+    int i;
+
+    if (y1 < miny) miny = y1;
+    if (y2 < miny) miny = y2;
+    if (y1 > maxy) maxy = y1;
+    if (y2 > maxy) maxy = y2;
+
+    if (miny < 0) miny = 0;
+    if (maxy >= (int)fb_height) maxy = (int)fb_height - 1;
+
+    for (int y = miny; y <= maxy; y++)
+    {
+        int xs[2];
+        int n = 0;
+        int ax[2] = {x0, x1}, ay[2] = {y0, y1};
+        int bx[2] = {x1, x2}, by[2] = {y1, y2};
+        int cx[2] = {x2, x0}, cy[2] = {y2, y0};
+
+        for (i = 0; i < 3 && n < 2; i++)
+        {
+            int xa = i == 0 ? x0 : (i == 1 ? x1 : x2);
+            int ya = i == 0 ? y0 : (i == 1 ? y1 : y2);
+            int xb = i == 0 ? x1 : (i == 1 ? x2 : x0);
+            int yb = i == 0 ? y1 : (i == 1 ? y2 : y0);
+
+            if ((ya <= y && yb > y) || (yb <= y && ya > y))
+            {
+                xs[n++] = xa + (xb - xa) * (y - ya) / (yb - ya);
+            }
+            else if (ya == yb && ya == y)
+            {
+                if (n < 2) xs[n++] = xa;
+                if (n < 2) xs[n++] = xb;
+            }
+        }
+        (void)ax; (void)ay; (void)bx; (void)by; (void)cx; (void)cy;
+
+        if (n >= 2)
+        {
+            int xa = xs[0], xb = xs[1];
+            if (xa > xb) { int t = xa; xa = xb; xb = t; }
+            if (xb < 0 || xa >= (int)fb_width) continue;
+            if (xa < 0) xa = 0;
+            if (xb >= (int)fb_width) xb = (int)fb_width - 1;
+            for (int x = xa; x <= xb; x++) fb_put_pixel(x, y, color);
+        }
+    }
+}
+
+/* Project a 3D point onto the 2D screen with a simple camera.
+ * x,y,z are model coordinates; cx,cy is screen center; scale is
+ * the focal length in fixed-point units (perspective = scale/(scale+z)). */
+static void fb_project(int x, int y, int z, int cx, int cy, int scale,
+                       int* ox, int* oy)
+{
+    int denom = scale + z;
+    if (denom < 1) denom = 1;
+    *ox = cx + x * scale / denom;
+    *oy = cy + y * scale / denom;
+}
+
+/* Rotate a point around X then Y (angles in degrees). */
+static void fb_rotate(int x, int y, int z, int ax, int ay,
+                      int* ox, int* oy, int* oz)
+{
+    int sx = fb_sin(ax), cx = fb_cos(ax);
+    int sy = fb_sin(ay), cy = fb_cos(ay);
+
+    /* X axis */
+    int y1 = (y * cx - z * sx) / 256;
+    int z1 = (y * sx + z * cx) / 256;
+    /* Y axis */
+    int x2 = (x * cy + z1 * sy) / 256;
+    int z2 = (-x * sy + z1 * cy) / 256;
+
+    *ox = x2;
+    *oy = y1;
+    *oz = z2;
+}
+
+/* Draw a 3D line with perspective projection.
+ * Args: x0,y0,z0, x1,y1,z1, cx,cy, scale, color (10 args). */
+void fb_draw_line3d(int x0, int y0, int z0, int x1, int y1, int z1,
+                    int cx, int cy, int scale, uint32_t color)
+{
+    int ax, ay, bx, by;
+    fb_project(x0, y0, z0, cx, cy, scale, &ax, &ay);
+    fb_project(x1, y1, z1, cx, cy, scale, &bx, &by);
+    fb_draw_line(ax, ay, bx, by, color);
+}
+
+/* Rotating wireframe cube.
+ * Args: cx,cy,size,rx,ry,depth,color (7 args). */
+void fb_draw_cube3d(int cx, int cy, int size, int rx, int ry,
+                    int depth, uint32_t color)
+{
+    int h = size / 2;
+    int v[8][3] = {
+        {-h,-h,-h}, {h,-h,-h}, {h,h,-h}, {-h,h,-h},
+        {-h,-h, h}, {h,-h, h}, {h,h, h}, {-h,h, h}
+    };
+    static const int edges[12][2] = {
+        {0,1},{1,2},{2,3},{3,0}, {4,5},{5,6},{6,7},{7,4}, {0,4},{1,5},{2,6},{3,7}
+    };
+    int px[8], py[8];
+
+    for (int i = 0; i < 8; i++)
+    {
+        int ox, oy, oz;
+        fb_rotate(v[i][0], v[i][1], v[i][2], rx, ry, &ox, &oy, &oz);
+        if (depth) oz += depth;
+        fb_project(ox, oy, oz, cx, cy, size * 2, &px[i], &py[i]);
+    }
+    for (int i = 0; i < 12; i++)
+        fb_draw_line(px[edges[i][0]], py[edges[i][0]],
+                     px[edges[i][1]], py[edges[i][1]], color);
+}
+
+/* Rotating wireframe pyramid (square base + apex).
+ * Args: cx,cy,size,rx,ry,depth,color (7 args). */
+void fb_draw_pyramid3d(int cx, int cy, int size, int rx, int ry,
+                       int depth, uint32_t color)
+{
+    int h = size / 2;
+    int v[5][3] = {
+        {-h, h,-h}, {h, h,-h}, {h, h, h}, {-h, h, h},
+        { 0,-h, 0}
+    };
+    static const int edges[8][2] = {
+        {0,1},{1,2},{2,3},{3,0}, {0,4},{1,4},{2,4},{3,4}
+    };
+    int px[5], py[5];
+
+    for (int i = 0; i < 5; i++)
+    {
+        int ox, oy, oz;
+        fb_rotate(v[i][0], v[i][1], v[i][2], rx, ry, &ox, &oy, &oz);
+        if (depth) oz += depth;
+        fb_project(ox, oy, oz, cx, cy, size * 2, &px[i], &py[i]);
+    }
+    for (int i = 0; i < 8; i++)
+        fb_draw_line(px[edges[i][0]], py[edges[i][0]],
+                     px[edges[i][1]], py[edges[i][1]], color);
+}
+
 void fb_draw_text(int x, int y, const char* text, uint32_t color) {
     if (text == 0) return;
 
     color = fb_pack_rgb(color);
 
     int cx = x;
-    for (int i = 0; text[i] != '\0'; i++) {
-        if (text[i] == '\n') {
+    const char* cursor = text;
+    uint32_t cp = 0;
+
+    while (utf8_next(&cursor, &cp)) {
+        if (cp == '\n') {
             cx = x;
             y += 8;
             continue;
         }
 
-        unsigned char ch = (unsigned char)text[i];
-        const uint8_t* glyph = fb_glyph_for(ch);
+        const uint8_t* glyph = fb_glyph_for_cp(cp);
 
         for (int row = 0; row < 8; row++) {
             for (int col = 0; col < 8; col++) {

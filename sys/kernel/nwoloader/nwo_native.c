@@ -5,7 +5,7 @@
 #include "../memory/pmm.h"
 
 #define NWO64_HEADER_SIZE 64
-#define NWO64_MAX_FILE    (1024u * 1024u)
+#define NWO64_MAX_FILE    (16u * 1024u * 1024u)
 #define NWO64_RELOC_MASK  0x3FFFFFFFu
 
 static const unsigned char nwo64_magic[8] =
@@ -32,9 +32,25 @@ static int nwo64_magic_ok(const unsigned char* buffer)
     return 1;
 }
 
-int nwo_native_try_run(const char* filename)
+static int nwo64_elf_ok(const unsigned char* buffer)
+{
+    return buffer[0] == 0x7F && buffer[1] == 'E' &&
+           buffer[2] == 'L' && buffer[3] == 'F';
+}
+
+static void nwo_native_report(uint64_t exit_code)
+{
+    print("\n");
+    print_success("Program finished. Return code: ");
+    print_int((int)exit_code);
+    putchar_os('\n');
+}
+
+int nwo_native_try_run(const char* filename, int argc,
+                       const char* const* argv)
 {
     unsigned int file_size;
+    unsigned int got = 0;
     uint64_t phys = 0;
     unsigned char* buffer;
     unsigned int version;
@@ -52,7 +68,15 @@ int nwo_native_try_run(const char* filename)
     if (filename == 0)
         return 0;
 
-    file_size = fs_get_file_size(filename);
+    if (argc <= 0 || argv == 0)
+    {
+        const char* default_argv[1];
+        default_argv[0] = filename;
+        argv = default_argv;
+        argc = 1;
+    }
+
+    file_size = fs_get_file_size_path(filename);
 
     if (file_size < 8 || file_size > NWO64_MAX_FILE)
         return 0;
@@ -62,11 +86,28 @@ int nwo_native_try_run(const char* filename)
     if (buffer == 0)
         return 0;
 
-    if (!fs_read_binary(filename, buffer, file_size))
+    if (!fs_read_binary_path(filename, buffer, file_size, &got) ||
+        got != file_size)
     {
         pmm_free_pages((uintptr_t)buffer,
                        (file_size + 4095u) / 4096u);
         return 0;
+    }
+
+    if (nwo64_elf_ok(buffer))
+    {
+        result = usermode_run_elf(buffer, file_size, argc, argv, &exit_code);
+
+        pmm_free_pages((uintptr_t)buffer,
+                       (file_size + 4095u) / 4096u);
+
+        if (!result)
+        {
+            print_error("ELF64: cannot start program.\n");
+            return 1;
+        }
+
+        return 1;
     }
 
     if (!nwo64_magic_ok(buffer))
@@ -118,6 +159,8 @@ int nwo_native_try_run(const char* filename)
 
     (void)code_size;
     (void)data_size;
+    (void)argc;
+    (void)argv;
 
     print("NWO64: executing...\n\n");
 
@@ -139,10 +182,6 @@ int nwo_native_try_run(const char* filename)
         return 1;
     }
 
-    print("\n");
-    print_success("Program finished. Return code: ");
-    print_int((int)exit_code);
-    putchar_os('\n');
-
+    nwo_native_report(exit_code);
     return 1;
 }

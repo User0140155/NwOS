@@ -1,6 +1,7 @@
 #include "nwos_internal.h"
 
 #define LINK_ARG_COUNT (NWC_KMAX_UNITS + NWC_KMAX_SETS + 8)
+#define LINK_MAX_OBJECTS 12
 
 static int link_has_suffix(const char* name, const char* suffix)
 {
@@ -17,6 +18,7 @@ static int link_has_suffix(const char* name, const char* suffix)
 static void link_usage(void)
 {
     print_error("Usage: link <file.set> [...] <file.nw> [...] -o <file.nwo>\n");
+    print_error("       link <file.o> [...] -o <file.nwo|file.elf>\n");
 }
 
 void cmd_link(const char* args)
@@ -24,12 +26,15 @@ void cmd_link(const char* args)
     char tokens[LINK_ARG_COUNT][MAX_FILENAME];
     const char* set_names[NWC_KMAX_SETS];
     const char* source_names[NWC_KMAX_UNITS];
+    const char* object_names[LINK_MAX_OBJECTS];
     NwcKernelSet sets[NWC_KMAX_SETS];
     NwcKernelSource sources[NWC_KMAX_UNITS];
     const char* output_name = 0;
     int token_count = 0;
     int set_count = 0;
     int source_count = 0;
+    int object_count = 0;
+    int native_mode = 0;
     int position = 0;
     int i;
 
@@ -111,11 +116,52 @@ void cmd_link(const char* args)
 
             source_names[source_count++] = tokens[i];
         }
+        else if (link_has_suffix(tokens[i], ".o"))
+        {
+            if (object_count >= LINK_MAX_OBJECTS)
+            {
+                print_error("NwLink: too many .o objects.\n");
+                return;
+            }
+
+            object_names[object_count++] = tokens[i];
+            native_mode = 1;
+        }
         else
         {
-            print_error("NwLink: expected a .set or .nw input.\n");
+            print_error("NwLink: expected a .set, .nw or .o input.\n");
             return;
         }
+    }
+
+    if (native_mode)
+    {
+        if (set_count != 0 || source_count != 0)
+        {
+            print_error("NwLink: cannot mix .o objects with .set/.nw inputs.\n");
+            return;
+        }
+
+        if (output_name == 0 || object_count == 0)
+        {
+            link_usage();
+            return;
+        }
+
+        if (link_has_suffix(output_name, ".nwo"))
+        {
+            link_native_objects(object_names, object_count, output_name, 0);
+            return;
+        }
+
+        if (link_has_suffix(output_name, ".elf"))
+        {
+            link_native_objects(object_names, object_count, output_name, 1);
+            return;
+        }
+
+        print_error("NwLink: native object link needs .nwo or .elf output.\n");
+        return;
     }
 
     if (output_name == 0 || source_count == 0)

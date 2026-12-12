@@ -357,6 +357,8 @@
     call dicon(3, 24, 288, 4, c, "Calc");
     call dicon(4, 24, 376, 8, c, "Settings");
     call dicon(5, 24, 464, 7, c, "Monitor");
+    call tx(1010, 630, 0x00FFFFFF, "NwGUI 2");
+    call tx(1010, 650, 0x00D0ECFF, "NwOS 2.0.0");
 }
 
 // ---------- taskbar (Windows 7 style) ----------
@@ -440,7 +442,7 @@
     nw::glass(5, 231, 382, 446, 12, 0x00FFFFFF, 205);
     nw::glass(6, 232, 380, 444, 11, c, 228);
     nw::glass(7, 233, 378, 22, 10, 0x00FFFFFF, 90);
-    call tx(20, 240, 0x00FFFFFF, "NwOS");
+    call tx(20, 240, 0x00FFFFFF, "NwGUI 2");
     nw::rgrad(13, 257, 226, 336, 6, 0x005C97BE, 0x005C97BE);
     nw::rgrad(14, 258, 224, 334, 5, 0x00FBFEFF, 0x00E4F3FC);
     call mrow(0, 18, 266, c, "NwOS Terminal");
@@ -508,7 +510,7 @@
     nw::rgrad(px, y + h - 52, pw, 32, 6, 0x00123049, 0x00061622);
     nw::text(px + 12, y + h - 42, c, "user@nwos$");
     nw::text(px + 100, y + h - 42, 0x00FFFFFF, nw::shs(1, 0));
-    nw::rect(px + 100 + nw::shi(3, 0) * 8, y + h - 44, 7, 12, c);
+    nw::rect(px + 100 + nw::shi(19, 0) * 8, y + h - 44, 7, 12, c);
 }
 
 // ---------- calculator ----------
@@ -848,7 +850,7 @@
     1A p = 1;
     1A st = 0;
     1A last = 0;
-    1A pass = 0;
+    1A pss = 0;
     1A best = 0;
     1A bz = 0;
     1A act2 = 0;
@@ -1369,6 +1371,9 @@
                     w[12] = 0;
                 }
                 if (key == 257) nw::shi(5, 0);
+                if (key == 261) nw::shi(14, 0);
+                if (key == 262) nw::shi(15, 0);
+                if (key == 283) nw::shi(16, 0);
                 if (key == 256) {
                     r = nw::shi(6, 0);
                     w[12] = 0;
@@ -1621,8 +1626,8 @@
             if (mzv == 0) call desk(theme);
             last = 0;
             if (mzv > 0) last = mzv - 1;
-            pass = 0;
-            while (pass < 6) {
+            pss = 0;
+            while (pss < 6) {
                 best = -1;
                 bz = 1000000000;
                 i = 0;
@@ -1641,7 +1646,7 @@
                     i = i + 1;
                 }
                 if (best < 0) {
-                    pass = 7;
+                    pss = 7;
                 } else {
                     b = best * 24;
                     cx = w[b + 6];
@@ -1664,7 +1669,7 @@
                     if (best == 4) call set_draw(theme, cx, cy, cw, ch);
                     if (best == 5) call mon_draw(theme, cx, cy, cw, ch);
                     last = bz;
-                    pass = pass + 1;
+                    pss = pss + 1;
                 }
             }
             if (fs == 0) {

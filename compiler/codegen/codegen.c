@@ -457,7 +457,7 @@ typedef enum
 {
     OP_NOP          = 0x00,
 
-    /* Стек */
+    /* стек */
     OP_PUSH_INT     = 0x10,   /* u64 */
     OP_PUSH_FLOAT   = 0x11,   /* double (8 byte) */
     OP_PUSH_STRING  = 0x12,   /* u32 len + bytes */
@@ -510,6 +510,12 @@ typedef enum
     OP_WALLPAPER    = 0x78,
     OP_DRAW_INT     = 0x79,
     OP_FLUSH        = 0x7A,
+    /* 3D / geometry primitives (0x7B-0x7F) */
+    OP_DRAW_LINE    = 0x7B,
+    OP_DRAW_TRI     = 0x7C,
+    OP_DRAW_CUBE3D  = 0x7D,
+    OP_DRAW_LINE3D  = 0x7E,
+    OP_DRAW_PYRAMID = 0x7F,
     OP_MOD          = 0x34,
 
     OP_BIT_AND_BIN  = 0x35,
@@ -599,6 +605,10 @@ typedef enum
     OP_RUN_EMBEDDED = 0xCC,
     OP_TERM_RUN = 0xCD,
     OP_TERM_VIEW = 0xCE,
+    OP_FS_READ_TEXT  = 0xF5,
+    OP_ETC_PATH      = 0xF6,
+    OP_ETC_FILE      = 0xF7,
+    OP_MKDIR_P       = 0xF8,
 
     OP_GUI_SPAWN      = 0xD0,
     OP_GUI_GEOMETRY   = 0xD1,
@@ -611,6 +621,24 @@ typedef enum
     OP_GUI_ENTRY_GET  = 0xD8,
     OP_GUI_ENTRY_SCAN = 0xD9,
     OP_GUI_ON_ENTER   = 0xDA,
+
+    /* Images and disk information (NwC 2A img / nw::image / nw::disk_*). */
+    OP_GUI_IMAGE      = 0xDB,
+    OP_IMAGE_DRAW     = 0xE0,
+    OP_DISK_COUNT     = 0xE1,
+    OP_DISK_LETTER    = 0xE2,
+    OP_DISK_TOTAL_MB  = 0xE3,
+    OP_DISK_USED_PCT  = 0xE4,
+    OP_DISK_FREE_MB   = 0xE5,
+    OP_DISK_HAS_FS    = 0xE6,
+    OP_DRIVE_ENTER    = 0xE7,
+    OP_DISK_MODEL     = 0xE8,
+    OP_SIN            = 0xE9,
+    OP_COS            = 0xEA,
+    OP_TEX_LOAD       = 0xEB,
+    OP_TEX_RECT       = 0xEC,
+    OP_TEX_COLUMN     = 0xED,
+    OP_TEX_COLUMN_W   = 0xEE,
 
     OP_HALT         = 0xFF
 
@@ -1080,6 +1108,23 @@ static void cg_expression(Codegen* cg, ASTNode* node)
                     cg_emit_int(cg, 0);
                     break;
                 }
+                if (strcmp(method, "write") == 0)
+                {
+                    /* obj.write(text) -> fs_write(obj, text) */
+                    cg_emit_byte(cg, OP_LOAD);
+                    cg_emit_slot(cg, obj, 0);
+                    if (node->child) cg_expression(cg, node->child);
+                    else cg_emit_string(cg, "");
+                    cg_emit_byte(cg, OP_FS_WRITE);
+                    break;
+                }
+                if (strcmp(method, "read") == 0)
+                {
+                    cg_emit_byte(cg, OP_LOAD);
+                    cg_emit_slot(cg, obj, 0);
+                    cg_emit_byte(cg, OP_FS_READ_TEXT);
+                    break;
+                }
                 if (strcmp(method, "Label") == 0 || strcmp(method, "Button") == 0 || strcmp(method, "Entry") == 0)
                 {
                     /* handled in assignment context; as expr, return 0 */
@@ -1215,6 +1260,81 @@ static int cg_emit_gui_widget(Codegen* cg, ASTNode* node, const char* obj, const
         cg_emit_byte(cg, OP_DUP);
         cg_emit_byte(cg, OP_STORE);
         cg_emit_slot(cg, node->left ? "" : "", 1); /* placeholder, fixed below */
+    }
+
+    return 1;
+}
+
+static ASTNode* cg_named_arg(ASTNode* args, const char* name)
+{
+    for (ASTNode* arg = args; arg != NULL; arg = arg->next)
+    {
+        if (arg->type == AST_ASSIGNMENT && arg->text != NULL &&
+            strcmp(arg->text, name) == 0)
+            return arg->child;
+    }
+    return NULL;
+}
+
+/* img(parent, src=..., x=..., y=..., visible=..., command=...) */
+static int cg_emit_image_call(Codegen* cg, ASTNode* node)
+{
+    ASTNode* parent = NULL;
+    ASTNode* src = NULL;
+    ASTNode* x = NULL;
+    ASTNode* y = NULL;
+    ASTNode* visible = NULL;
+    ASTNode* callback = NULL;
+
+    for (ASTNode* arg = node->child; arg != NULL; arg = arg->next)
+    {
+        if (arg->type == AST_ASSIGNMENT && arg->text != NULL)
+        {
+            if (strcmp(arg->text, "parent") == 0 ||
+                strcmp(arg->text, "root") == 0)
+                parent = arg->child;
+            else if (strcmp(arg->text, "src") == 0 ||
+                     strcmp(arg->text, "path") == 0)
+                src = arg->child;
+            else if (strcmp(arg->text, "x") == 0) x = arg->child;
+            else if (strcmp(arg->text, "y") == 0) y = arg->child;
+            else if (strcmp(arg->text, "visible") == 0 ||
+                     strcmp(arg->text, "show") == 0)
+                visible = arg->child;
+            else if (strcmp(arg->text, "command") == 0 ||
+                     strcmp(arg->text, "enter") == 0 ||
+                     strcmp(arg->text, "on_enter") == 0)
+                callback = arg->child;
+        }
+        else if (parent == NULL)
+        {
+            parent = arg;
+        }
+    }
+
+    if (src == NULL)
+    {
+        cg_error(cg, "img needs src=...");
+        return 0;
+    }
+
+    if (parent != NULL) cg_expression(cg, parent);
+    else cg_emit_int(cg, 0);
+
+    cg_expression(cg, src);
+    if (x != NULL) cg_expression(cg, x); else cg_emit_int(cg, 0);
+    if (y != NULL) cg_expression(cg, y); else cg_emit_int(cg, 0);
+    if (visible != NULL) cg_expression(cg, visible); else cg_emit_int(cg, 1);
+
+    cg_gui_used = 1;
+    cg_emit_byte(cg, OP_GUI_IMAGE);
+
+    if (callback != NULL && callback->type == AST_IDENTIFIER)
+    {
+        int fi = cg_func_index(callback->text);
+        cg_emit_byte(cg, OP_DUP);
+        cg_emit_int(cg, fi);
+        cg_emit_byte(cg, OP_GUI_ON_ENTER);
     }
 
     return 1;
@@ -1561,6 +1681,20 @@ static int cg_call(Codegen* cg, ASTNode* node)
         return 1;
     }
 
+    /* Trigonometry: fixed-point sin/cos, result = value * 256. */
+    if (strcmp(node->text, "nw::sin") == 0 || strcmp(node->text, "nw::cos") == 0)
+    {
+        ASTNode* arg = node->child;
+        if (arg == NULL || arg->next != NULL)
+        {
+            cg_error(cg, "sin/cos need exactly one argument");
+            return 0;
+        }
+        cg_expression(cg, arg);
+        cg_emit_byte(cg, strcmp(node->text, "nw::sin") == 0 ? OP_SIN : OP_COS);
+        return 1;
+    }
+
     if (strcmp(node->text, "nw::poweroff") == 0)
     {
         cg_emit_byte(cg, OP_POWEROFF);
@@ -1668,6 +1802,51 @@ static int cg_call(Codegen* cg, ASTNode* node)
         return 1;
     }
 
+    if (strcmp(node->text, "img") == 0)
+        return cg_emit_image_call(cg, node);
+
+    if (strcmp(node->text, "nw::image") == 0)
+    {
+        ASTNode* arg = node->child;
+        int count = 0;
+        int named = 0;
+        while (arg != NULL)
+        {
+            count++;
+            if (arg->type == AST_ASSIGNMENT) named = 1;
+            arg = arg->next;
+        }
+        if (!named && count == 5)
+        {
+            arg = node->child;
+            while (arg != NULL) { cg_expression(cg, arg); arg = arg->next; }
+            cg_gui_used = 1;
+            cg_emit_byte(cg, OP_IMAGE_DRAW);
+            return 1;
+        }
+        /* Allow named arguments in any order. */
+        {
+            ASTNode* src = cg_named_arg(node->child, "src");
+            ASTNode* x = cg_named_arg(node->child, "x");
+            ASTNode* y = cg_named_arg(node->child, "y");
+            ASTNode* w = cg_named_arg(node->child, "w");
+            ASTNode* h = cg_named_arg(node->child, "h");
+            if (src == NULL || x == NULL || y == NULL || w == NULL || h == NULL)
+            {
+                cg_error(cg, "nw::image needs src, x, y, w, h");
+                return 0;
+            }
+            cg_expression(cg, src);
+            cg_expression(cg, x);
+            cg_expression(cg, y);
+            cg_expression(cg, w);
+            cg_expression(cg, h);
+            cg_gui_used = 1;
+            cg_emit_byte(cg, OP_IMAGE_DRAW);
+            return 1;
+        }
+    }
+
     if (strcmp(node->text, "nw::flush") == 0)
     {
         cg_gui_used = 1;
@@ -1735,6 +1914,38 @@ static int cg_call(Codegen* cg, ASTNode* node)
         return 0;
     }
 
+    /* ---- 3D / geometry builtins ---- */
+    {
+        int op = 0, expect = 0;
+        const char* name = node->text;
+
+        if      (strcmp(name, "nw::texload") == 0)    { op = OP_TEX_LOAD;    expect = 2; }
+        else if (strcmp(name, "nw::texrect") == 0)    { op = OP_TEX_RECT;    expect = 5; }
+        else if (strcmp(name, "nw::texcol") == 0)     { op = OP_TEX_COLUMN;  expect = 6; }
+        else if (strcmp(name, "nw::texcolw") == 0)    { op = OP_TEX_COLUMN_W; expect = 7; }
+        else if (strcmp(name, "nw::tri") == 0)        { op = OP_DRAW_TRI;    expect = 7; }
+        else if (strcmp(name, "nw::cube3d") == 0)     { op = OP_DRAW_CUBE3D; expect = 7; }
+        else if (strcmp(name, "nw::line3d") == 0)     { op = OP_DRAW_LINE3D; expect = 10; }
+        else if (strcmp(name, "nw::pyramid3d") == 0)  { op = OP_DRAW_PYRAMID; expect = 7; }
+
+        if (op != 0)
+        {
+            ASTNode* arg = node->child;
+            int count = 0;
+            while (arg != NULL) { count++; arg = arg->next; }
+            if (count != expect)
+            {
+                cg_error(cg, "wrong argument count for 3D/texture primitive");
+                return 0;
+            }
+            arg = node->child;
+            while (arg != NULL) { cg_expression(cg, arg); arg = arg->next; }
+            cg_gui_used = 1;
+            cg_emit_byte(cg, (unsigned char)op);
+            return op == OP_TEX_LOAD ? 1 : 0;
+        }
+    }
+
     if (strcmp(node->text, "nw::gradient") == 0 ||
         strcmp(node->text, "nw::rgrad") == 0 ||
         strcmp(node->text, "nw::glass") == 0 ||
@@ -1799,6 +2010,21 @@ static int cg_call(Codegen* cg, ASTNode* node)
     if (strcmp(node->text, "nw::uptime_sec") == 0) { cg_emit_byte(cg, OP_UPTIME_SEC); return 1; }
     if (strcmp(node->text, "nw::disk_used_kb") == 0) { cg_emit_byte(cg, OP_DISK_KB); return 1; }
     if (strcmp(node->text, "nw::disk_files") == 0) { cg_emit_byte(cg, OP_DISK_FILES); return 1; }
+    if (strcmp(node->text, "nw::disk_count") == 0) { cg_emit_byte(cg, OP_DISK_COUNT); return 1; }
+    if (strcmp(node->text, "nw::disk_letter") == 0)
+    { if (node->child) cg_expression(cg, node->child); else cg_emit_int(cg, 0); cg_emit_byte(cg, OP_DISK_LETTER); return 1; }
+    if (strcmp(node->text, "nw::disk_total_mb") == 0)
+    { if (node->child) cg_expression(cg, node->child); else cg_emit_int(cg, 0); cg_emit_byte(cg, OP_DISK_TOTAL_MB); return 1; }
+    if (strcmp(node->text, "nw::disk_used_percent") == 0)
+    { if (node->child) cg_expression(cg, node->child); else cg_emit_int(cg, 0); cg_emit_byte(cg, OP_DISK_USED_PCT); return 1; }
+    if (strcmp(node->text, "nw::disk_free_mb") == 0)
+    { if (node->child) cg_expression(cg, node->child); else cg_emit_int(cg, 0); cg_emit_byte(cg, OP_DISK_FREE_MB); return 1; }
+    if (strcmp(node->text, "nw::disk_has_fs") == 0)
+    { if (node->child) cg_expression(cg, node->child); else cg_emit_int(cg, 0); cg_emit_byte(cg, OP_DISK_HAS_FS); return 1; }
+    if (strcmp(node->text, "nw::drive_enter") == 0)
+    { if (node->child) cg_expression(cg, node->child); else cg_emit_int(cg, 0); cg_emit_byte(cg, OP_DRIVE_ENTER); return 1; }
+    if (strcmp(node->text, "nw::disk_model") == 0)
+    { if (node->child) cg_expression(cg, node->child); else cg_emit_int(cg, 0); cg_emit_byte(cg, OP_DISK_MODEL); return 1; }
     if (strcmp(node->text, "nw::hour") == 0) { cg_emit_byte(cg, OP_TIME_HOUR); return 1; }
     if (strcmp(node->text, "nw::minute") == 0) { cg_emit_byte(cg, OP_TIME_MINUTE); return 1; }
     if (strcmp(node->text, "nw::second") == 0) { cg_emit_byte(cg, OP_TIME_SECOND); return 1; }
@@ -1840,6 +2066,44 @@ static int cg_call(Codegen* cg, ASTNode* node)
             cg_expression(cg, node->child->next);
         }
         cg_emit_byte(cg, OP_FS_WRITE);
+        return 1;
+    }
+    if (strcmp(node->text, "nw::file_write") == 0)
+    {
+        if (node->child && node->child->next)
+        {
+            cg_expression(cg, node->child);
+            cg_expression(cg, node->child->next);
+        }
+        cg_emit_byte(cg, OP_FS_WRITE);
+        return 1;
+    }
+    if (strcmp(node->text, "nw::file_read") == 0)
+    {
+        if (node->child) cg_expression(cg, node->child);
+        cg_emit_byte(cg, OP_FS_READ_TEXT);
+        return 1;
+    }
+    if (strcmp(node->text, "nw::etc") == 0)
+    {
+        /* returns path string; also ensures dir exists (VM side) */
+        if (node->child) cg_expression(cg, node->child);
+        cg_emit_byte(cg, OP_ETC_PATH);
+        return 1;
+    }
+    if (strcmp(node->text, "nw::etc_file") == 0)
+    {
+        /* (name, base) -> base+name; ensures dir exists */
+        if (node->child) cg_expression(cg, node->child);
+        if (node->child && node->child->next) cg_expression(cg, node->child->next);
+        else cg_emit_string(cg, "/etc/");
+        cg_emit_byte(cg, OP_ETC_FILE);
+        return 1;
+    }
+    if (strcmp(node->text, "nw::mkdir_p") == 0)
+    {
+        if (node->child) cg_expression(cg, node->child);
+        cg_emit_byte(cg, OP_MKDIR_P);
         return 1;
     }
     if (strcmp(node->text, "nw::fs_rename") == 0)
@@ -1998,6 +2262,20 @@ static int cg_call(Codegen* cg, ASTNode* node)
             cg_emit_int(cg, h);
             cg_emit_int(cg, color);
             cg_emit_byte(cg, OP_DRAW_CUBE);
+            return 0;
+        }
+
+        if (cg_text_equals_ci(shape, "LINE"))
+        {
+            long long x1 = has_x2 ? x2 : x + w;
+            long long y1 = has_y2 ? y2 : y + h;
+            cg_emit_int(cg, x);
+            cg_emit_int(cg, y);
+            cg_emit_int(cg, x1);
+            cg_emit_int(cg, y1);
+            cg_emit_int(cg, color);
+            cg_gui_used = 1;
+            cg_emit_byte(cg, OP_DRAW_LINE);
             return 0;
         }
 
@@ -2521,18 +2799,10 @@ static void cg_statement(Codegen* cg, ASTNode* node)
             break;
 
         case AST_GLOBAL:
-            if (node->text != NULL &&
-                cg_sym_find(node->text, cg->current_owner) == -1 &&
-                cg_sym_find(node->text, cg_main_func) != -1)
-            {
-                CgSymbol* g = &cg_symbols[cg_sym_find(node->text, cg_main_func)];
-                if (cg_sym_count < NWO_MAX_SLOTS)
-                {
-                    cg_symbols[cg_sym_count] = *g;
-                    cg_symbols[cg_sym_count].owner = cg->current_owner;
-                    cg_sym_count++;
-                }
-            }
+            /* `global name;` is a visibility hint only. References are
+             * resolved by cg_emit_slot(), which already falls back to main's
+             * slot. Copying the symbol here would allocate a new slot with
+             * the same name and break array/global access across functions. */
             break;
 
         case AST_LOW_CALL:
@@ -2966,4 +3236,5 @@ int codegen_write_nwo(ASTNode* ast, const char* path, int flags)
     fclose(code_tmp);
 
     return 1;
+
 }

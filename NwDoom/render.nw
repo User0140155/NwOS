@@ -1,0 +1,139 @@
+#include <nwc.h>
+
+/* NwDoom renderer: integer DDA raycaster with textured floor/grass and
+ * optional textured walls. No floats — NwC truncates them. */
+
+0A render_frame() {
+    global px;
+    global py;
+    global dir;
+    global tex_ok;
+    global zbuf;
+
+    1A x = 0;
+    1A off = 0;
+    1A ang = 0;
+    1A rx = 0;
+    1A ry = 0;
+    1A mapx = 0;
+    1A mapy = 0;
+    1A stepx = 0;
+    1A stepy = 0;
+    1A sidex = 0;
+    1A sidey = 0;
+    1A deltax = 0;
+    1A deltay = 0;
+    1A side = 0;
+    1A hit = 0;
+    1A dist = 0;
+    1A line_h = 0;
+    1A top = 0;
+    1A wallx = 0;
+    1A u = 0;
+    1A shade = 0;
+    1A col = 0;
+    1A r = 0;
+    1A g = 0;
+    1A b = 0;
+    1A guard = 0;
+
+    /* Sky and ground. The grass picture is stretched over the lower half;
+     * replace /sys/doom/grass.png to change the look. */
+    nw::rect(0, 0, 1280, 360, 0x00203050);
+    if (tex_ok[1] == 1) {
+        nw::texrect(1, 0, 360, 1280, 360);
+    } else {
+        nw::rect(0, 360, 1280, 360, 0x00406030);
+    }
+
+    while (x < 160) {
+        off = (x - 80) * 30 / 80;
+        ang = dir + off;
+        if (ang < 0) { ang = ang + 360; }
+        if (ang >= 360) { ang = ang - 360; }
+
+        rx = nw::cos(ang);
+        ry = nw::sin(ang);
+
+        mapx = px / 256;
+        mapy = py / 256;
+
+        if (rx == 0) {
+            deltax = 268435456;
+            sidex = 268435456;
+            stepx = 0;
+        } else if (rx < 0) {
+            deltax = 65536 / (0 - rx);
+            sidex = (px - mapx * 256) * 256 / (0 - rx);
+            stepx = 0 - 1;
+        } else {
+            deltax = 65536 / rx;
+            sidex = ((mapx + 1) * 256 - px) * 256 / rx;
+            stepx = 1;
+        }
+
+        if (ry == 0) {
+            deltay = 268435456;
+            sidey = 268435456;
+            stepy = 0;
+        } else if (ry < 0) {
+            deltay = 65536 / (0 - ry);
+            sidey = (py - mapy * 256) * 256 / (0 - ry);
+            stepy = 0 - 1;
+        } else {
+            deltay = 65536 / ry;
+            sidey = ((mapy + 1) * 256 - py) * 256 / ry;
+            stepy = 1;
+        }
+
+        hit = 0;
+        guard = 0;
+        while (hit == 0 && guard < 24) {
+            if (sidex < sidey) {
+                sidex = sidex + deltax;
+                mapx = mapx + stepx;
+                side = 0;
+            } else {
+                sidey = sidey + deltay;
+                mapy = mapy + stepy;
+                side = 1;
+            }
+            if (level_wall(mapx, mapy) == 1) { hit = 1; }
+            guard = guard + 1;
+        }
+
+        if (hit == 1) {
+            if (side == 0) { dist = sidex - deltax; }
+            else { dist = sidey - deltay; }
+            if (dist < 1) { dist = 1; }
+            zbuf[x] = dist;
+
+            line_h = 92160 / dist;
+            if (line_h > 720) { line_h = 720; }
+            top = 360 - line_h / 2;
+            if (top < 0) { top = 0; }
+
+            shade = 256 - dist / 8;
+            if (shade < 48) { shade = 48; }
+            if (shade > 256) { shade = 256; }
+
+            if (tex_ok[2] == 1) {
+                if (side == 0) { wallx = py + dist * ry / 256; }
+                else { wallx = px + dist * rx / 256; }
+                wallx = wallx % 256;
+                if (wallx < 0) { wallx = wallx + 256; }
+                u = wallx * 64 / 256;
+                nw::texcolw(2, u, x * 8, top, 8, line_h, shade);
+            } else {
+                r = 120 * shade / 256;
+                g = 70 * shade / 256;
+                b = 40 * shade / 256;
+                col = r * 65536 + g * 256 + b;
+                nw::rect(x * 8, top, 8, line_h, col);
+            }
+        } else {
+            zbuf[x] = 999999;
+        }
+        x = x + 1;
+    }
+}

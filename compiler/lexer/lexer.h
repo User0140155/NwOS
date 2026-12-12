@@ -35,6 +35,9 @@ typedef enum
     TOKEN_CONST,
     TOKEN_NEEDED,
     TOKEN_GLOBAL,
+    TOKEN_3A,
+    TOKEN_ETC,
+    TOKEN_ARROW,
 
     TOKEN_IDENTIFIER,
     TOKEN_NUMBER,
