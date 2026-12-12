@@ -45,3 +45,8 @@ ports/nasm/nasm/doc/Makefile
 ports/nasm/nasm/misc/Makefile
 ports/nasm/nasm/test/Makefile
 ports/python/build/
+
+# vendored upstream source trees (kept locally, not tracked)
+ports/cmatrix/matrixcode/
+ports/nasm/nasm/
+ports/python/cpython/
