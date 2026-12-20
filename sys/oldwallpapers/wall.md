@@ -1,6 +1,6 @@
 This is old wallpapers of old NwOS versions
 
-Now it uses built-in wallpapers Wroten on NwC
+Now it uses built-in wallpapers Writen on NwC
 
 GUI files:
 ```code

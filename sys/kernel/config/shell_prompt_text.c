@@ -50,8 +50,6 @@ const char* shell_prompt_text(void)
         if (!fs_build_home_path(home, sizeof(home)))
             cfg_strcpy(home, "/home/user", sizeof(home));
 
-        /* Template supports tokens: usr, nwos, ~ (or path). Example: usr@nwos~$ */
-        /* Parse a small template: read alnum/_ token, else copy char. */
         for (int i = 0; tpl[i] != '\0' && pos < (int)sizeof(unix_prompt) - 2; )
         {
             char c = tpl[i];
@@ -62,7 +60,6 @@ const char* shell_prompt_text(void)
                 while (tpl[i] != '\0' && ((tpl[i] >= 'a' && tpl[i] <= 'z') || (tpl[i] >= 'A' && tpl[i] <= 'Z') || (tpl[i] >= '0' && tpl[i] <= '9') || tpl[i] == '_') && t < 31)
                     tok[t++] = tpl[i++];
                 tok[t] = '\0';
-                /* special-case: 'nwos' is 4 chars but keep as hostname token */
                 if (strcmp(tok, "usr") == 0 || strcmp(tok, "user") == 0 ||
                     strcmp(tok, "nwos") == 0 || strcmp(tok, "host") == 0 || strcmp(tok, "hostname") == 0 ||
                     strcmp(tok, "path") == 0)

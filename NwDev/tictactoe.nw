@@ -1,6 +1,6 @@
 #include <nwc.h>
 
-/* NwOS Tic-Tac-Toe - NwC 2.0.0 graphical port.
+/* NwOS Tic-Tac-Toe - NwC 2.1.0 graphical port.
  * Two players share the keyboard: player 1 uses 1-9, player 2 uses
  * Q/W/E/A/S/D/Z/X/C. Mouse also works. ESC quits. */
 

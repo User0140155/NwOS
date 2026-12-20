@@ -3,8 +3,6 @@
 #include "../../../../drivers/keyboard.h"
 #include "../../memory/pmm.h"
 
-/* Draw directly to the character framebuffer instead of printing a complete
- * screen after every key. These functions are implemented by NwOS's fb layer. */
 void fb_draw_char(int x, int y, char c, unsigned char color);
 void print(const char* text);
 void print_int(int number);
@@ -21,6 +19,7 @@ void fs_create(const char* name);
 void fs_write(const char* name, const char* text);
 int fs_write_binary(const char* name, const unsigned char* data, unsigned int size);
 int nwc_compile_source(const char* source, unsigned int source_size, unsigned char* nwo_buffer, unsigned int nwo_capacity, unsigned int* nwo_size);
+#include "../../../../compiler/HolyC/holyc.h"
 void nwc_capture_begin(char* buffer, unsigned int capacity);
 void nwc_capture_end(void);
 
@@ -37,9 +36,6 @@ void nwc_capture_end(void);
 #define COLOR_WHITE 15
 #endif
 
-/* The editor keeps the whole file in one flat byte buffer with newlines and a
- * table of line-start offsets. The line limit is therefore bounded only by
- * available memory: up to one million lines and 4 MiB of text. */
 #define REDACTOR_MAX_LINES 1000000u
 #define REDACTOR_MAX_FILE_SIZE (4u * 1024u * 1024u)
 #define REDACTOR_LINE_NUMBER_WIDTH 8
@@ -335,7 +331,6 @@ static void editor_draw_line(int line, int screen_row, int horizontal_start)
         editor_draw_char_at(REDACTOR_TEXT_X + j, screen_row, c, color);
     }
 
-    /* End-of-line caret is visible in the cell just after the last character. */
     if (line == cursor_line && cursor_col == length && cursor_col < horizontal_start + text_width)
     {
         int x = REDACTOR_TEXT_X + cursor_col - horizontal_start;
@@ -363,7 +358,7 @@ static void editor_draw_status(void)
 static void editor_draw_header(const char* filename)
 {
     int row;
-    const char* title = "NwOS nano     F5: Build .nw     Ctrl+S: Save     Ctrl+X: Exit";
+    const char* title = "NwOS nano     F5: Build .nw/.hc  Ctrl+S: Save     Ctrl+X: Exit";
     int help_row = HEIGHT - 2;
     int separator_row = HEIGHT - 3;
 
@@ -384,7 +379,6 @@ static void editor_draw_header(const char* filename)
         "Arrows Move  Enter Newline  Backspace Delete  Tab Spaces  F5 Build",
         COLOR_LIGHT_GRAY);
 
-    /* Avoid stale characters if the display is taller than the editor pane. */
     for (row = 3 + editor_visible_lines(); row < separator_row; row++)
         editor_fill_row(row, ' ', COLOR_LIGHT_GRAY);
 }
@@ -446,6 +440,17 @@ static int editor_save(const char* filename)
     return 1;
 }
 
+static int editor_has_nw_ext(const char* filename)
+{
+    unsigned int len=0; if(!filename) return 0; while(filename[len]) len++;
+    return (len>=3 && filename[len-3]=='.' && (filename[len-2]=='n'||filename[len-2]=='N') && (filename[len-1]=='w'||filename[len-1]=='W'));
+}
+static int editor_has_hc_ext(const char* filename)
+{
+    unsigned int len=0; if(!filename) return 0; while(filename[len]) len++;
+    return (len>=3 && filename[len-3]=='.' && (filename[len-2]=='h'||filename[len-2]=='H') && (filename[len-1]=='c'||filename[len-1]=='C'));
+}
+
 static int editor_make_output_name(const char* filename,
                                    char* output_name,
                                    unsigned int output_capacity)
@@ -464,9 +469,7 @@ static int editor_make_output_name(const char* filename,
             return 0;
         ++length;
     }
-    if (length < 4 || filename[length - 3] != '.' ||
-        (filename[length - 2] != 'n' && filename[length - 2] != 'N') ||
-        (filename[length - 1] != 'w' && filename[length - 1] != 'W'))
+    if (length < 4 || !(editor_has_nw_ext(filename) || editor_has_hc_ext(filename)))
         return 0;
 
     base_length = length - 3;
@@ -531,9 +534,10 @@ static void editor_compile(const char* filename)
     unsigned int nwo_size = 0;
     unsigned int pos = 0;
     int compiled;
+    int is_hc = editor_has_hc_ext(filename);
 
     if (!editor_make_output_name(filename, output_name, sizeof(output_name))) {
-        editor_set_status("Build failed: open a short .nw filename first");
+        editor_set_status("Build failed: open a short .nw/.hc filename first");
         return;
     }
     if (editor_text == 0) {
@@ -542,16 +546,30 @@ static void editor_compile(const char* filename)
     }
 
     editor_compile_log[0] = '\0';
-    nwc_capture_begin(editor_compile_log, sizeof(editor_compile_log));
-    compiled = nwc_compile_source((const char*)editor_text, editor_text_len,
-                                  editor_nwo_output,
-                                  sizeof(editor_nwo_output),
-                                  &nwo_size);
-    nwc_capture_end();
-
-    if (!compiled || nwo_size == 0 || nwo_size > sizeof(editor_nwo_output)) {
-        editor_status_from_compile_log();
-        return;
+    if (is_hc) {
+        compiled = holyc_compile_source((const char*)editor_text, editor_text_len,
+                                        editor_nwo_output,
+                                        sizeof(editor_nwo_output),
+                                        &nwo_size);
+        if (!compiled) {
+            const char* err = holyc_last_error();
+            unsigned int i = 0;
+            if (!err || !err[0]) err = "HolyC: compilation failed";
+            while (err[i] && err[i] != '\n' && i < sizeof(editor_status)-1) { editor_status[i]=err[i]; i++; }
+            editor_status[i] = '\0';
+            return;
+        }
+    } else {
+        nwc_capture_begin(editor_compile_log, sizeof(editor_compile_log));
+        compiled = nwc_compile_source((const char*)editor_text, editor_text_len,
+                                      editor_nwo_output,
+                                      sizeof(editor_nwo_output),
+                                      &nwo_size);
+        nwc_capture_end();
+        if (!compiled || nwo_size == 0 || nwo_size > sizeof(editor_nwo_output)) {
+            editor_status_from_compile_log();
+            return;
+        }
     }
     if (!fs_write_binary(output_name, editor_nwo_output, nwo_size)) {
         editor_set_status("Build OK, but could not write .nwo file");
@@ -718,7 +736,6 @@ static int editor_newline(void)
     editor_text[pos] = '\n';
     editor_text_len++;
 
-    /* Move later line starts up, then insert the new split point. */
     for (i = editor_lines; i > cursor_line + 1; i--)
         editor_offsets[i] = editor_offsets[i - 1] + 1u;
     editor_offsets[cursor_line + 1] = pos + 1u;
@@ -731,8 +748,6 @@ static int editor_newline(void)
     return 1;
 }
 
-/* The keyboard driver must translate Ctrl+S into byte 19 and Ctrl+X into 24.
- * If it currently returns plain 's'/'x', that driver must be updated too. */
 static int editor_is_ctrl_s(int key)
 {
     if (key == 19) return 1;

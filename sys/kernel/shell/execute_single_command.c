@@ -14,6 +14,7 @@ typedef struct
 #define COMMAND_COUNT (sizeof(commands) / sizeof(commands[0]))
 
 static void cmd_help(void);
+static void cmd_talons(void);
 
 static const Command commands[] =
 {
@@ -23,6 +24,8 @@ static const Command commands[] =
     CMD    ("about",        cmd_about,       "about  - OS information"),
     CMD    ("nwfetch",      nwfetch,         "nwfetch - system info"),
     CMD    ("games",        games_menu,      "games  - list games"),
+    CMD    ("Talons",       cmd_talons,       "Talons - fly and catch fish"),
+    CMD    ("talons",       cmd_talons,       0),
     CMD    ("calc",         run_calc,        "calc   - Calculator"),
     CMD    ("color",        t_colorsetter,   "color  - change color"),
     CMD    ("format",       cmd_format,       "format  - erase all files"),
@@ -33,6 +36,7 @@ static const Command commands[] =
     CMD_ARG("bash",        cmd_bash,        "bash <file.sh> - run NwSH script"),
     CMD_ARG("bat",         cmd_bat,         "bat <file.bat> - run NwBAT script"),
     CMD_ARG("nwc",         cmd_nwc,        "nwc <file.nw> [...] -o <file.nwo> | -h <file.nwh> [...] -o <file.set>"),
+    CMD_ARG("holyc",       cmd_holyc,      "holyc <file.HC> -o <file.nwo> - compile HolyC"),
     CMD_ARG("link",        cmd_link,       "link <file.set> [...] <file.nw> [...] -o <file.nwo> | link <file.o> [...] -o <file.nwo|file.elf>"),
     CMD_ARG("nw",          package_handler, "nw list|install|remove|update|run - local package manager"),
     CMD_ARG("cat",         fs_read,         "cat <file> - read file"),
@@ -162,6 +166,11 @@ static void cmd_help(void)
     }
     set_color(base_color);
     print(ui_str(UI_HELP_TAIL));
+}
+
+static void cmd_talons(void)
+{
+    run_nwo_from_dir("/bin", "Talons.nwo");
 }
 
 int execute_single_command(char* command)

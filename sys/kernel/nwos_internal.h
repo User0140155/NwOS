@@ -759,6 +759,7 @@ void cmd_touch(const char* args);
 void cmd_write(const char* args);
 int nwc_next_token(const char* args, int* position, char* output, int output_capacity);
 void cmd_nwc(const char* args);
+void cmd_holyc(const char* args);
 void cmd_link(const char* args);
 int link_native_objects(const char* const* objects, int object_count,
                         const char* output_name, int output_elf);

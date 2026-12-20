@@ -86,7 +86,6 @@ void settings_save(void)
 
     current_dir = prev_dir;
 
-    /* Also persist to /etc/* so configs are real files users can edit */
     etc_config_save();
 }
 

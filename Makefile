@@ -151,6 +151,7 @@ SOURCES_REL := \
     sys/kernel/shell/cmd_hexedit.c \
     sys/kernel/shell/cmd_drive.c \
     sys/kernel/shell/cmd_nwc.c \
+    sys/kernel/shell/cmd_holyc.c \
     sys/kernel/shell/cmd_fs_extra.c \
     sys/kernel/shell/death_screen.c \
     sys/kernel/shell/disk_info.c \
@@ -217,6 +218,7 @@ SOURCES_REL := \
     compiler/nwc_runtime.c \
     compiler/nwc_stdio.c \
     compiler/nwc_kernel.c \
+    compiler/HolyC/holyc.c \
     sys/kernel/package.c \
 	sys/kernel/installer.c \
     sys/kernel/shell/cmd_link.c \

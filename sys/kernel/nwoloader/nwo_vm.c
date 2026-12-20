@@ -108,6 +108,31 @@ unsigned int port_inl(unsigned short port);
 #define OP_LOAD_ARR    0x24
 #define OP_STORE_ARR   0x25
 
+#define OP_ABS          0x01
+#define OP_SQRT         0x02
+#define OP_POW          0x03
+#define OP_TO_INT       0x04
+#define OP_TO_FLOAT     0x05
+#define OP_TO_BOOL      0x06
+#define OP_STRLEN       0x07
+#define OP_STRCOPY      0x08
+#define OP_STRCAT       0x09
+#define OP_STRFIND      0x0A
+#define OP_STRPRINT     0x0B
+#define OP_MALLOC       0x0C
+#define OP_FREE         0x0D
+#define OP_MSIZE        0x0E
+#define OP_MEMSET       0x0F
+#define OP_MEMCPY       0x16
+#define OP_MIN          0x1A
+#define OP_MAX          0x1B
+#define OP_CLAMP        0x1C
+#define OP_RAND         0x1D
+#define OP_STREQ        0x1E
+#define OP_SGN          0x1F
+#define OP_WINDOW_LOOP  0x26
+#define OP_CIRCLE       0x27
+
 #define OP_FS_COUNT    0xA0
 #define OP_FS_NAME     0xA1
 #define OP_FS_TYPE     0xA2
@@ -212,6 +237,56 @@ static char vm_string_storage[NWO_VARIABLES][NWO_INPUT_SIZE];
 #define VM_LITERAL_SLOTS 16
 static char vm_literal_storage[VM_LITERAL_SLOTS][NWO_INPUT_SIZE];
 static int  vm_literal_next = 0;
+
+#define HC_HEAP_SIZE 65536
+#define HC_HEAP_BLOCKS 256
+static unsigned char hc_heap[HC_HEAP_SIZE];
+static unsigned int hc_heap_off = 0;
+typedef struct { unsigned int off; unsigned int size; int used; } HcBlock;
+static HcBlock hc_blocks[HC_HEAP_BLOCKS];
+static int hc_block_count = 0;
+static char hc_strtmp[32][NWO_INPUT_SIZE];
+static int hc_strtmp_next = 0;
+
+static void hc_heap_reset(void){ hc_heap_off=0; hc_block_count=0; hc_strtmp_next=0; }
+static int hc_alloc(int size){
+    if(size<=0) size=1;
+    unsigned int us=(unsigned int)size;
+    for(int i=0;i<hc_block_count;i++){ if(!hc_blocks[i].used && hc_blocks[i].size>=us){ hc_blocks[i].used=1; return (int)hc_blocks[i].off+1; } }
+    if(hc_heap_off+us > HC_HEAP_SIZE) return 0;
+    if(hc_block_count>=HC_HEAP_BLOCKS) return 0;
+    hc_blocks[hc_block_count].off=hc_heap_off;
+    hc_blocks[hc_block_count].size=us;
+    hc_blocks[hc_block_count].used=1;
+    hc_block_count++;
+    hc_heap_off += us;
+    return (int)(hc_blocks[hc_block_count-1].off + 1);
+}
+static void hc_free_ptr(int ptr){
+    if(ptr<=0) return;
+    unsigned int off=(unsigned int)(ptr-1);
+    for(int i=0;i<hc_block_count;i++){ if(hc_blocks[i].used && hc_blocks[i].off==off){ hc_blocks[i].used=0; return; } }
+}
+static int hc_msize(int ptr){
+    if(ptr<=0) return 0;
+    unsigned int off=(unsigned int)(ptr-1);
+    for(int i=0;i<hc_block_count;i++){ if(hc_blocks[i].used && hc_blocks[i].off==off) return (int)hc_blocks[i].size; }
+    return 0;
+}
+static unsigned char* hc_ptr(int ptr, int *ok, unsigned int need){
+    if(ptr<=0){ if(ok)*ok=0; return 0; }
+    unsigned int off=(unsigned int)(ptr-1);
+    for(int i=0;i<hc_block_count;i++){
+        if(hc_blocks[i].used && hc_blocks[i].off==off){
+            if(need>hc_blocks[i].size){ if(ok)*ok=0; return 0; }
+            if(ok)*ok=1;
+            return &hc_heap[off];
+        }
+    }
+    if(ok)*ok=0; return 0;
+}
+static char* hc_tmpstr(void){ char* b=hc_strtmp[hc_strtmp_next%32]; hc_strtmp_next++; b[0]=0; return b; }
+
 
 static int vm_window_active = 0;
 static int vm_window_dx = 0;
@@ -1198,6 +1273,44 @@ static int vm_to_int(
     }
 }
 
+static double vm_to_float(VmValue* v){
+    if(!v) return 0.0;
+    switch(v->type){
+        case VM_FLOAT: return v->as.floating;
+        case VM_INT: return (double)v->as.integer;
+        case VM_UINT: return (double)v->as.character;
+        case VM_BOOL: return v->as.boolean ? 1.0 : 0.0;
+        case VM_CHAR: return (double)v->as.character;
+        default: return 0.0;
+    }
+}
+static void vm_set_float(VmValue* v, double d){ v->type=VM_FLOAT; v->string_length=0; v->as.floating=d; }
+static void vm_set_int(VmValue* v, int i){ v->type=VM_INT; v->string_length=0; v->as.integer=i; }
+static const char* vm_to_cstr(VmValue* v, char* tmp, unsigned int tmpcap){
+    if(!v) { if(tmpcap) tmp[0]=0; return tmp; }
+    if(v->type==VM_STRING) return v->as.string ? v->as.string : "";
+    if(tmpcap==0) return "";
+    if(v->type==VM_FLOAT){
+        int ival=(int)v->as.floating;
+        double frac=v->as.floating - (double)ival;
+        if(frac<0) frac=-frac;
+        char ib[24]; int n=0; unsigned int ux;
+        if(ival<0){ ib[n++]='-'; ux=(unsigned int)(-ival);} else ux=(unsigned int)ival;
+        if(ux==0) ib[n++]='0'; else { char t[24]; int tn=0; while(ux&&tn<20){t[tn++]=(char)('0'+(ux%10)); ux/=10;} while(tn--) ib[n++]=t[tn]; }
+        unsigned int p=0; for(int i=0;i<n && p+1<tmpcap;i++) tmp[p++]=ib[i];
+        if(p+2<tmpcap){ tmp[p++]='.'; int f=(int)(frac*1000000.0); if(f<0) f=-f; char t[12]; int tn=0; for(int k=0;k<6;k++){t[tn++]=(char)('0'+(f%10)); f/=10;} while(tn-- && p+1<tmpcap) tmp[p++]=t[tn]; }
+        tmp[p]=0; return tmp;
+    }
+    {
+        int val=vm_to_int(v); unsigned int ux; char t[24]; int n=0;
+        if(val<0){ t[n++]='-'; ux=(unsigned int)(-val);} else ux=(unsigned int)val;
+        char r[24]; int rn=0; if(ux==0) r[rn++]='0'; while(ux&&rn<20){r[rn++]=(char)('0'+(ux%10)); ux/=10;}
+        while(rn--) t[n++]=r[rn];
+        unsigned int p=0; for(int i=0;i<n && p+1<tmpcap;i++) tmp[p++]=t[i]; tmp[p]=0; return tmp;
+    }
+}
+
+
 static int vm_string_compare(
     VmValue* a,
     VmValue* b)
@@ -1852,6 +1965,7 @@ int nwo_execute(
     vm_array_pool_used = 0;
     vm_array_string_used = 0;
     vm_literal_next = 0;
+    hc_heap_reset();
 
     vm.text_color = 7;
     set_color(vm.text_color);
@@ -3686,6 +3800,7 @@ int nwo_execute(
                 break;
             }
 
+            case OP_CIRCLE:
             case OP_GRADIENT:
             case OP_RGRAD:
             case OP_GLASS:
@@ -3694,7 +3809,8 @@ int nwo_execute(
             case OP_BUBBLE:
             {
                 VmValue a[8];
-                int n = (opcode == OP_GRADIENT) ? 6 :
+                int n = (opcode == OP_CIRCLE)   ? 4 :
+                        (opcode == OP_GRADIENT) ? 6 :
                         (opcode == OP_RGRAD)    ? 7 :
                         (opcode == OP_GLASS)    ? 7 :
                         (opcode == OP_ELLIPSE)  ? 7 : 4;
@@ -3706,7 +3822,16 @@ int nwo_execute(
 
                 graphics_begin();
 
-                if (opcode == OP_GRADIENT)
+                if (opcode == OP_CIRCLE)
+                {
+                    int cx = vm_to_int(&a[0]);
+                    int cy = vm_to_int(&a[1]);
+                    int r = vm_to_int(&a[2]);
+                    unsigned int color = (unsigned int)vm_to_int(&a[3]);
+                    fb_draw_ellipse(cx - r, cy - r, r * 2, r * 2,
+                                    color, color, 0);
+                }
+                else if (opcode == OP_GRADIENT)
                     fb_draw_gradient(vm_to_int(&a[0]), vm_to_int(&a[1]),
                                      vm_to_int(&a[2]), vm_to_int(&a[3]),
                                      (unsigned int)vm_to_int(&a[4]),
@@ -4161,10 +4286,97 @@ int nwo_execute(
                     fb_present();
                 break;
 
+            case OP_WINDOW_LOOP:
+                vm_cancel_enabled = 1;
+                if (vm_window_active)
+                    fb_subsurface_present();
+                else
+                    fb_present();
+                while (vm.running) {
+                    if (vm_cancel_requested || keyboard_take_ctrl_c()) {
+                        vm_cancel_requested = 1;
+                        vm.running = 0;
+                        vm.result = -2;
+                        break;
+                    }
+                    sleep(10);
+                }
+                break;
+
+
             case OP_WALLPAPER:
                 graphics_begin();
                 fb_draw_wallpaper();
                 break;
+
+            case OP_ABS: {
+                VmValue a,r; if(!vm_pop(&vm,&a)) return -1;
+                if(a.type==VM_FLOAT){ vm_set_float(&r, a.as.floating<0?-a.as.floating:a.as.floating); }
+                else { int v=vm_to_int(&a); vm_set_int(&r, v<0?-v:v); }
+                if(!vm_push(&vm,r)) return -1; break; }
+            case OP_SQRT: {
+                VmValue a,r; if(!vm_pop(&vm,&a)) return -1;
+                double x=vm_to_float(&a); if(x<0) x=0;
+                double g = x>0?x:0;
+                if(g==0 && x>0) g=1;
+                for(int i=0;i<20;i++){ if(g==0) break; g = 0.5*(g + x/g); }
+                vm_set_float(&r,g); if(!vm_push(&vm,r)) return -1; break; }
+            case OP_POW: {
+                VmValue b,a,r; if(!vm_pop(&vm,&b)||!vm_pop(&vm,&a)) return -1;
+                double base=vm_to_float(&a); int exp=vm_to_int(&b);
+                double res=1.0; int e=exp<0?-exp:exp;
+                for(int i=0;i<e;i++) res*=base;
+                if(exp<0) res = (res!=0.0)?(1.0/res):0.0;
+                if(a.type==VM_FLOAT || b.type==VM_FLOAT) vm_set_float(&r,res); else vm_set_int(&r,(int)res);
+                if(!vm_push(&vm,r)) return -1; break; }
+            case OP_TO_INT: { VmValue a,r; if(!vm_pop(&vm,&a)) return -1; vm_set_int(&r, vm_to_int(&a)); if(!vm_push(&vm,r)) return -1; break; }
+            case OP_TO_FLOAT: { VmValue a,r; if(!vm_pop(&vm,&a)) return -1; vm_set_float(&r, vm_to_float(&a)); if(!vm_push(&vm,r)) return -1; break; }
+            case OP_TO_BOOL: { VmValue a,r; if(!vm_pop(&vm,&a)) return -1; r.type=VM_BOOL; r.string_length=0; r.as.boolean = vm_to_int(&a)?1:0; if(!vm_push(&vm,r)) return -1; break; }
+            case OP_STRLEN: {
+                VmValue a,r; if(!vm_pop(&vm,&a)) return -1;
+                char tmp[64]; const char* s = vm_to_cstr(&a,tmp,sizeof(tmp));
+                unsigned int n=0; while(s[n]) n++; vm_set_int(&r,(int)n); if(!vm_push(&vm,r)) return -1; break; }
+            case OP_STRCOPY: {
+                VmValue src,dst,r; if(!vm_pop(&vm,&src)||!vm_pop(&vm,&dst)) return -1;
+                char tmp[128]; const char* sv=vm_to_cstr(&src,tmp,sizeof(tmp));
+                int ok=0; unsigned char* p = hc_ptr(vm_to_int(&dst), &ok, 1);
+                int n=0;
+                if(ok && p){ while(sv[n] && (unsigned int)(n+1) < (unsigned int)hc_msize(vm_to_int(&dst))){ p[n]=(unsigned char)sv[n]; n++; } p[n]=0; }
+                vm_set_int(&r, vm_to_int(&dst)); if(!vm_push(&vm,r)) return -1; break; }
+            case OP_STRCAT: {
+                VmValue b,a,r; if(!vm_pop(&vm,&b)||!vm_pop(&vm,&a)) return -1;
+                char ta[128], tb[128]; const char* sa=vm_to_cstr(&a,ta,sizeof(ta)); const char* sb=vm_to_cstr(&b,tb,sizeof(tb));
+                char* out=hc_tmpstr(); unsigned int p=0; while(sa[p] && p+1<NWO_INPUT_SIZE){ out[p]=sa[p]; p++; }
+                unsigned int q=0; while(sb[q] && p+1<NWO_INPUT_SIZE){ out[p++]=sb[q++]; } out[p]=0;
+                r.type=VM_STRING; r.string_length=p; r.as.string=out; if(!vm_push(&vm,r)) return -1; break; }
+            case OP_STRFIND: {
+                VmValue sub,sv,r; if(!vm_pop(&vm,&sub)||!vm_pop(&vm,&sv)) return -1;
+                char ts[128], tsub[128]; const char* ss=vm_to_cstr(&sv,ts,sizeof(ts)); const char* needle=vm_to_cstr(&sub,tsub,sizeof(tsub));
+                int pos=-1; if(!needle[0]) pos=0; else {
+                    for(int i=0; ss[i]; i++){ int j=0; while(needle[j] && ss[i+j]==needle[j]) j++; if(!needle[j]){ pos=i; break; } }
+                }
+                vm_set_int(&r,pos); if(!vm_push(&vm,r)) return -1; break; }
+            case OP_MALLOC: {
+                VmValue sz,r; if(!vm_pop(&vm,&sz)) return -1; vm_set_int(&r, hc_alloc(vm_to_int(&sz))); if(!vm_push(&vm,r)) return -1; break; }
+            case OP_FREE: { VmValue p; if(!vm_pop(&vm,&p)) return -1; hc_free_ptr(vm_to_int(&p)); break; }
+            case OP_MSIZE: { VmValue p,r; if(!vm_pop(&vm,&p)) return -1; vm_set_int(&r, hc_msize(vm_to_int(&p))); if(!vm_push(&vm,r)) return -1; break; }
+            case OP_MEMSET: {
+                VmValue size,val,ptr; if(!vm_pop(&vm,&size)||!vm_pop(&vm,&val)||!vm_pop(&vm,&ptr)) return -1;
+                int ok=0; unsigned int n=(unsigned int)vm_to_int(&size); unsigned char* p=hc_ptr(vm_to_int(&ptr),&ok,n);
+                if(ok && p){ unsigned char vv=(unsigned char)vm_to_int(&val); for(unsigned int i=0;i<n;i++) p[i]=vv; }
+                break; }
+            case OP_MEMCPY: {
+                VmValue size,src,dst; if(!vm_pop(&vm,&size)||!vm_pop(&vm,&src)||!vm_pop(&vm,&dst)) return -1;
+                int okd=0, oks=0; unsigned int n=(unsigned int)vm_to_int(&size);
+                unsigned char* dp=hc_ptr(vm_to_int(&dst),&okd,n); unsigned char* sp=hc_ptr(vm_to_int(&src),&oks,n);
+                if(okd&&oks&&dp&&sp){ for(unsigned int i=0;i<n;i++) dp[i]=sp[i]; }
+                break; }
+            case OP_MIN: { VmValue b,a,r; if(!vm_pop(&vm,&b)||!vm_pop(&vm,&a)) return -1; if(a.type==VM_FLOAT||b.type==VM_FLOAT){ double da=vm_to_float(&a),db=vm_to_float(&b); vm_set_float(&r, da<db?da:db);} else { int ia=vm_to_int(&a),ib=vm_to_int(&b); vm_set_int(&r, ia<ib?ia:ib);} if(!vm_push(&vm,r)) return -1; break; }
+            case OP_MAX: { VmValue b,a,r; if(!vm_pop(&vm,&b)||!vm_pop(&vm,&a)) return -1; if(a.type==VM_FLOAT||b.type==VM_FLOAT){ double da=vm_to_float(&a),db=vm_to_float(&b); vm_set_float(&r, da>db?da:db);} else { int ia=vm_to_int(&a),ib=vm_to_int(&b); vm_set_int(&r, ia>ib?ia:ib);} if(!vm_push(&vm,r)) return -1; break; }
+            case OP_CLAMP: { VmValue hi,lo,v,r; if(!vm_pop(&vm,&hi)||!vm_pop(&vm,&lo)||!vm_pop(&vm,&v)) return -1; int iv=vm_to_int(&v), ilo=vm_to_int(&lo), ihi=vm_to_int(&hi); if(iv<ilo) iv=ilo; if(iv>ihi) iv=ihi; vm_set_int(&r,iv); if(!vm_push(&vm,r)) return -1; break; }
+            case OP_RAND: { VmValue maxv,r; if(!vm_pop(&vm,&maxv)) return -1; int m=vm_to_int(&maxv); if(m<=0) m=1; static unsigned int hc_rand_state=2463534242u; hc_rand_state ^= hc_rand_state<<13; hc_rand_state ^= hc_rand_state>>17; hc_rand_state ^= hc_rand_state<<5; vm_set_int(&r,(int)(hc_rand_state % (unsigned int)m)); if(!vm_push(&vm,r)) return -1; break; }
+            case OP_STREQ: { VmValue b,a,r; if(!vm_pop(&vm,&b)||!vm_pop(&vm,&a)) return -1; char ta[128],tb[128]; const char* sa=vm_to_cstr(&a,ta,sizeof(ta)); const char* sb=vm_to_cstr(&b,tb,sizeof(tb)); int eq=1; unsigned int i=0; while(sa[i]||sb[i]){ if(sa[i]!=sb[i]){eq=0;break;} i++; } r.type=VM_BOOL; r.string_length=0; r.as.boolean=eq; if(!vm_push(&vm,r)) return -1; break; }
+            case OP_SGN: { VmValue a,r; if(!vm_pop(&vm,&a)) return -1; int v=vm_to_int(&a); vm_set_int(&r, v>0?1:(v<0?-1:0)); if(!vm_push(&vm,r)) return -1; break; }
 
             case OP_MOUSE_X:
             case OP_MOUSE_Y:
