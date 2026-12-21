@@ -11,7 +11,7 @@
 
 #define OS_NAME            "NwOS"
 #define OS_VERSION_MAJOR   2
-#define OS_VERSION_MINOR   1
+#define OS_VERSION_MINOR   2
 #define OS_VERSION_PATCH   0
 #define OS_MADE_DATE      "2026.11.29"
 

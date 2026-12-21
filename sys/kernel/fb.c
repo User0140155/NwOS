@@ -4,6 +4,7 @@
 #include "wallpaper_data.h"
 #include "image/img_decoder.h"
 #include "utf8.h"
+#include "memory/mmu.h"
 
 #define NW_IMAGE_TRANSPARENT_VALUE NW_IMAGE_TRANSPARENT
 
@@ -258,8 +259,9 @@ void fb_init(void)
             uint64_t bytes = (uint64_t)pitch * height;
             uint64_t row_bytes = (uint64_t)width * 4u;
 
-            int address_mapped = addr != 0 && addr < 0x100000000ULL &&
-                bytes != 0 && bytes <= 0x100000000ULL - addr;
+            int address_mapped = addr != 0 &&
+                addr < MMU_IDENTITY_MAP_LIMIT && bytes != 0 &&
+                bytes <= MMU_IDENTITY_MAP_LIMIT - addr;
             int masks_valid = red_size && red_size <= 8 &&
                 green_size && green_size <= 8 &&
                 blue_size && blue_size <= 8 &&
@@ -269,6 +271,8 @@ void fb_init(void)
 
             if (kind == 1 && bpp == 32 && width && height &&
                 pitch >= row_bytes && address_mapped && masks_valid) {
+                mmu_mark_mmio_uncached(addr, bytes);
+
                 fb_addr = (uint32_t*)(uintptr_t)addr;
                 fb_pitch = pitch;
                 fb_width = width;

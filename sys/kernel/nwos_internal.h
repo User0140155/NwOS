@@ -10,7 +10,6 @@
 #include "nwoloader/nwo_vm.h"
 #include "nwoloader/nwo_runner.h"
 #include "installer.h"
-#include "Apps/Games/slot.h"
 #include "time.h"
 #include "Apps/Games/game_memory.h"
 #include "Apps/Games/snake.h"

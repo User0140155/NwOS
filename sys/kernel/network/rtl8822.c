@@ -106,7 +106,8 @@ int rtl8822_probe(void)
         mmio_base = bar;
     }
 
-    if (mmio_base != 0 && mmio_base < 0x100000000ull) {
+    if (mmio_base != 0 && mmio_base < MMU_IDENTITY_MAP_LIMIT &&
+        0x10000ull <= MMU_IDENTITY_MAP_LIMIT - mmio_base) {
         mmio = (volatile unsigned char *)(uintptr_t)mmio_base;
         mmu_mark_mmio_uncached(mmio_base, 0x10000);
 

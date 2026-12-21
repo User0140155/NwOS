@@ -173,7 +173,8 @@ int e1000_probe(void)
         }
     }
 
-    if (!have_mmio || bar_addr == 0 || bar_addr >= 0x100000000ull)
+    if (!have_mmio || bar_addr == 0 || bar_addr >= MMU_IDENTITY_MAP_LIMIT ||
+        0x20000ull > MMU_IDENTITY_MAP_LIMIT - bar_addr)
         return E1000_ERR_BAD_BAR;
 
     mmio = (unsigned long)bar_addr;

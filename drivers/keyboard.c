@@ -846,6 +846,21 @@ int keyboard_pollkey(void) {
 }
 
 
+/* Service the keyboard hardware without consuming a key from the queue.
+   Used by long-running programs so that Ctrl+C (decoded while polling) is
+   noticed even when the program never calls GetKey/PollKey. */
+void keyboard_poll_hw(void)
+{
+    xhci_poll();
+    {
+        uint64_t flags=keyboard_irq_save();
+#ifndef KEYBOARD_UNIT_TEST
+        ps2_poll_input();
+#endif
+        keyboard_irq_restore(flags);
+    }
+}
+
 extern int gui_term_capture;
 extern int gui_term_interactive;
 int gui_term_fake_key(void);

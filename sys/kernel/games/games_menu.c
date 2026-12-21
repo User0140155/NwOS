@@ -1,5 +1,9 @@
 #include "nwos_internal.h"
 
+/* Games written in HolyC: sources in /sys/nwsys/games/*.HC,
+   compiled binaries in /sys/nwsys/games/bin/*.nwo */
+#define NWSYS_GAMES_BIN "/sys/nwsys/games/bin"
+
 void games_menu(void)
 {
     char choice[8];
@@ -32,6 +36,7 @@ void games_menu(void)
         menu_line("  [11] Slot Machine");
         menu_line("  [12] Snake");
         menu_line("  [13] Guess Hard");
+        menu_line("  [14] Talons (flight game)");
         menu_border();
         menu_line("  [0]  Back to Shell");
         menu_border();
@@ -49,7 +54,7 @@ void games_menu(void)
         else if (strcmp(choice, "1") == 0)
         {
             clear();
-            game_guess();
+            run_nwo_from_dir(NWSYS_GAMES_BIN, "Guess.nwo");
         }
         else if (strcmp(choice, "2") == 0)
         {
@@ -59,27 +64,27 @@ void games_menu(void)
         else if (strcmp(choice, "3") == 0)
         {
             clear();
-            game_rps();
+            run_nwo_from_dir(NWSYS_GAMES_BIN, "Rps.nwo");
         }
         else if (strcmp(choice, "4") == 0)
         {
             clear();
-            game_coin();
+            run_nwo_from_dir(NWSYS_GAMES_BIN, "Coin.nwo");
         }
         else if (strcmp(choice, "5") == 0)
         {
             clear();
-            game_dice();
+            run_nwo_from_dir(NWSYS_GAMES_BIN, "Dice.nwo");
         }
         else if (strcmp(choice, "6") == 0)
         {
             clear();
-            game_higher_lower();
+            run_nwo_from_dir(NWSYS_GAMES_BIN, "HigherLower.nwo");
         }
         else if (strcmp(choice, "7") == 0)
         {
             clear();
-            game_math();
+            run_nwo_from_dir(NWSYS_GAMES_BIN, "MathQuiz.nwo");
         }
         else if (strcmp(choice, "8") == 0)
         {
@@ -89,7 +94,7 @@ void games_menu(void)
         else if (strcmp(choice, "9") == 0)
         {
             clear();
-            game_tictactoe();
+            run_nwo_from_dir(NWSYS_GAMES_BIN, "TicTacToe.nwo");
         }
         else if (strcmp(choice, "10") == 0)
         {
@@ -99,7 +104,7 @@ void games_menu(void)
         else if (strcmp(choice, "11") == 0)
         {
             clear();
-            game_slots();
+            run_nwo_from_dir(NWSYS_GAMES_BIN, "Slots.nwo");
         }
         else if (strcmp(choice, "12") == 0)
         {
@@ -109,7 +114,13 @@ void games_menu(void)
         else if (strcmp(choice, "13") == 0)
         {
             clear();
-            game_guessh();
+            run_nwo_from_dir(NWSYS_GAMES_BIN, "GuessHard.nwo");
+        }
+        else if (strcmp(choice, "14") == 0)
+        {
+            clear();
+            run_nwo_from_dir(NWSYS_GAMES_BIN, "Talons.nwo");
+            clear();
         }
         else
         {

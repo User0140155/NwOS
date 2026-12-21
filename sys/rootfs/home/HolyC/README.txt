@@ -81,6 +81,7 @@ Current limitations (important)
 -------------------------------
 - This is an early subset, not full HolyC.
 - No #include preprocessor support yet.
+- Number input: GetI64() (see README2.txt).
 - No classes and no HolyC asm blocks yet; a growing set of Gr* graphics helpers is available.
 - Print() formatting support is limited (prefer plain string statements for now).
 - for-loop post expression supports common forms (i++, i--, i = ..., i += ...).

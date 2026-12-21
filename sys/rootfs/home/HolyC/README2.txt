@@ -138,23 +138,53 @@ How the compiler works
 3. Codegen: emits NWOB v3 bytecode directly (same format NwC/NWO VM uses).
 4. Runtime: nwo_run loads and executes the bytecode in the NWO VM.
 
-Talons
-------
-A Talons-inspired flying game is installed in /bin/Talons.nwo.
-Source: /home/HolyC/examples/Talons.HC
+Games written in HolyC
+----------------------
+Sources:  /sys/nwsys/games/*.HC
+Binaries: /sys/nwsys/games/bin/*.nwo   (compiled with: holyc X.HC -o bin/X.nwo)
 
-Run it from the shell with:
+Ported: Guess, GuessHard, Rps, Coin, Dice, HigherLower, MathQuiz, TicTacToe,
+Slots and Talons. They start from the "games" menu; Talons also from the shell:
   Talons
 
-Controls:
-  Up/Down     change altitude
-  Left/Right  turn
-  Enter       start / restart
-  Esc         exit
+Talons controls: Up/Down altitude, Left/Right turn, Enter start/restart,
+Esc exit. Catch 10 fish by flying low (above ground < 25) over them. Red tiles
+are ground higher than you - do not crash. Best time is kept during the run.
 
-Catch 10 fish without flying into the mountains. The best time is kept
-during the current run. The game uses GrRect, GrLine, GrCircle, GrTri,
-GrPrint, GrInt, Flush, PollKey and Sleep.
+Reading a number
+----------------
+  I64 n = GetI64();      // reads a line, returns it as a number
+                         // (prints its own "> " prompt; text gives 0)
+  I64 k = GetKey();      // one key: 'a'..'z', '0'..'9' are ASCII; 255 = Esc, 256 = Enter
+
+TempleOS-style functions
+------------------------
+  Print("n=%d s=%s c=%c 100%%\n", n, str, ch);   formatted print (%d %i %u %s %c;
+                                                  %x prints decimal)
+  "text {}\n", x;       the {} form (native NwOS HolyC)
+  Yield;                 let the OS breathe (Sleep 1 ms)
+  GetChar() / ScanChar() = GetKey() / PollKey()
+  DocClear               = Cls()
+  AbsI64 MinI64 MaxI64 ClampI64 SignI64   = Abs Min Max Clamp Sgn
+  tS() / Uptime()        seconds since boot
+  Hour() Minute() Second()   wall clock
+  PrintTime;             prints HH:MM:SS
+  RandU8() RandU16()     random 0..255 / 0..65535
+  MouseX() MouseY() MouseButtons()   (also MsX/MsY/MsButtons)
+  TextColor(c) / Color(c)    console text color 0..15
+  (a function you define yourself with one of these names always wins)
+
+Ctrl+C stops any running program, including WindowLoop and games.
+Graphics colors are 24-bit RGB (0xRRGGBB): 15 is almost black, use 0xFFFFFF.
+
+VM facts worth knowing
+----------------------
+- Sin(deg)/Cos(deg) take INTEGER degrees and return value * 256.
+- Mixed int/float arithmetic is integer; {} prints floats truncated.
+  Prefer I64 and fixed point.
+- Globals work (declared before main runs) and may have initializers.
+- Functions may be called before they are defined.
+- && and || always evaluate both sides.
 
 Current limits
 --------------

@@ -1,5 +1,6 @@
 #include "ahci.h"
 #include "../sys/kernel/network/pci.h"
+#include "../sys/kernel/memory/mmu.h"
 
 #define AHCI_MAX_DRIVES 4
 
@@ -390,9 +391,11 @@ int ahci_init(void)
         }
     }
 
-    if (!bar || bar >= 0x100000000ull)
+    if (!bar || bar >= MMU_IDENTITY_MAP_LIMIT ||
+        0x2000ull > MMU_IDENTITY_MAP_LIMIT - bar)
         return 0;
 
+    mmu_mark_mmio_uncached(bar, 0x2000ull);
     volatile unsigned char* abar = (volatile unsigned char*)(uintptr_t)bar;
 
     if (hba_reset(abar) != 0)

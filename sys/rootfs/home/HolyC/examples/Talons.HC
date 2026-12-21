@@ -1,129 +1,142 @@
-F64 BirdW;
-F64 BirdY;
-F64 BirdH;
-F64 BirdAlt;
-F64 BirdSpeed;
-F64 BirdRoll;
-F64 GameTime;
-F64 BestTime;
-I64 FishCount;
+// Talons - flight game inspired by TempleOS "Talons".
+// You are a bird of prey. Fly low and snatch 10 fish; the best time is kept.
+// Red tiles = ground that is too high for your current altitude.
+//
+// NwOS HolyC notes: Sin()/Cos() take integer degrees and return value * 256,
+// so all maths here is integer / fixed point.
+//
+// NOTE: graphics colors are 24-bit RGB (0xRRGGBB); small numbers like 15 are
+// almost black.
+//
+// Compile: holyc Talons.HC -o bin/Talons.nwo
+
+I64 PX;       // bird position * 16 (fixed point), world is 640 x 480
+I64 PY;
+I64 Heading;  // degrees, 0 = east
+I64 Alt;      // altitude
+I64 Ground;   // terrain height under the bird
+I64 Agl;      // altitude above ground
+I64 Caught;   // bit mask of caught fish
+I64 FishCnt;
+I64 Ticks;    // frames since start
+I64 BestTicks;
 I64 Running;
 I64 Won;
 I64 Key;
 
-F64 Wrap(F64 v, F64 m)
+I64 Ang(I64 a)
 {
-    while (v < 0)
-        v = v + m;
-    while (v >= m)
-        v = v - m;
-    return v;
+    a = a % 360;
+    if (a < 0)
+        a = a + 360;
+    return a;
 }
 
-I64 Elevation(F64 x, F64 y)
+I64 Elevation(I64 x, I64 y)
 {
-    F64 e = 0;
-    e = e + Sin(x * 0.7 + y * 0.3) * 42;
-    e = e + Cos(y * 0.5 - x * 0.2) * 34;
-    e = e + Sin((x + y) * 0.13) * 66;
-    e = e + Cos((x - y) * 0.21) * 18;
-    return ToI64(e);
+    I64 e = 0;
+    e = e + Sin(Ang(x * 7 / 10 + y * 3 / 10)) * 42 / 256;
+    e = e + Cos(Ang(y / 2 - x / 5)) * 34 / 256;
+    e = e + Sin(Ang((x + y) * 13 / 100)) * 66 / 256;
+    e = e + Cos(Ang((x - y) * 21 / 100)) * 18 / 256;
+    return e - 30;
 }
 
-I64 TerrainColor(I64 e)
+I64 FishX(I64 i)
 {
-    if (e < 10)
+    return 80 + i * 55 + Sin(Ang(i * 29)) * 30 / 256;
+}
+
+I64 FishY(I64 i)
+{
+    return 60 + i * 38 + Cos(Ang(i * 19)) * 20 / 256;
+}
+
+I64 TileColor(I64 e)
+{
+    if (e < 0)
         return 0x103A70;
-    if (e < 35)
+    if (e < 25)
+        return 0x2E8B4A;
+    if (e < 55)
         return 0x1E6B3A;
-    if (e < 70)
+    if (e < 85)
         return 0x777777;
     return 0xE8F0FF;
 }
 
-F64 FishX(I64 i)
-{
-    return Wrap(80 + i * 57 + Sin(i * 29) * 35, 640);
-}
-
-F64 FishY(I64 i)
-{
-    return Wrap(80 + i * 43 + Cos(i * 19) * 25, 480);
-}
-
 U0 InitGame()
 {
-    BirdW = 320;
-    BirdY = 240;
-    BirdH = 0;
-    BirdAlt = 80;
-    BirdSpeed = 2.5;
-    BirdRoll = 0;
-    GameTime = 0;
-    FishCount = 0;
+    PX = 320 * 16;
+    PY = 240 * 16;
+    Heading = 0;
+    Alt = Elevation(320, 240) + 60;
+    Agl = 60;
+    Caught = 0;
+    FishCnt = 0;
+    Ticks = 0;
     Won = 0;
     Running = 1;
 }
 
 U0 DrawWorld()
 {
-    I64 sy = 80;
-    F64 band;
-    F64 wx;
-    F64 wy;
+    I64 bx = PX / 16;
+    I64 by = PY / 16;
+    I64 tx;
+    I64 ty = 0;
+    I64 wx;
+    I64 wy;
     I64 e;
     I64 col;
-    Cls();
-    GrRect(0, 0, 640, 80, 0x0A1020);
-    while (sy < 480)
+    while (ty < 12)
     {
-        band = (sy - 80) / 20;
-        wx = BirdW + (band - 0.5) * 90 * Cos(BirdH);
-        wy = BirdY + (band - 0.5) * 90 * Sin(BirdH);
-        e = Elevation(wx, wy);
-        col = TerrainColor(e);
-        GrRect(0, sy, 640, 20, col);
-        if (e > 50)
-            GrLine(0, sy, 640, sy, 0x202020);
-        sy = sy + 20;
+        tx = 0;
+        while (tx < 20)
+        {
+            wx = bx + (tx - 10) * 32 + 16;
+            wy = by + (ty - 6) * 32 + 16;
+            e = Elevation(wx, wy);
+            col = TileColor(e);
+            if (e >= Alt - 8)
+                col = 0xB02020;
+            GrRect(tx * 32, 84 + ty * 32, 32, 32, col);
+            tx = tx + 1;
+        }
+        ty = ty + 1;
     }
 }
 
 U0 DrawFish()
 {
-    I64 i;
-    F64 dx;
-    F64 dy;
+    I64 i = 0;
+    I64 dx;
+    I64 dy;
     I64 sx;
     I64 sy;
-    if (FishCount >= 10)
-        return;
-    i = FishCount;
+    I64 bx = PX / 16;
+    I64 by = PY / 16;
     while (i < 10)
     {
-        dx = FishX(i) - BirdW;
-        dy = FishY(i) - BirdY;
-        while (dx > 320)
-            dx = dx - 640;
-        while (dx < -320)
-            dx = dx + 640;
-        while (dy > 240)
-            dy = dy - 480;
-        while (dy < -240)
-            dy = dy + 480;
-        sx = ToI64(320 + dx);
-        sy = ToI64(240 + dy);
-        if (sx > 10)
+        if (((Caught >> i) & 1) == 0)
         {
-            if (sx < 630)
+            dx = FishX(i) - bx;
+            dy = FishY(i) - by;
+            sx = 320 + dx;
+            sy = 276 + dy;
+            if (sx > 8)
             {
-                if (sy > 80)
+                if (sx < 632)
                 {
-                    if (sy < 470)
+                    if (sy > 90)
                     {
-                        GrCircle(sx, sy, 6, 0xFFCC33);
-                        GrLine(sx - 12, sy, sx - 5, sy - 3, 0xFFCC33);
-                        GrLine(sx - 12, sy, sx - 5, sy + 3, 0xFFCC33);
+                        if (sy < 474)
+                        {
+                            GrCircle(sx, sy, 7, 0xFFCC33);
+                            GrCircle(sx, sy, 3, 0xFFCC33);
+                            GrLine(sx - 14, sy - 5, sx - 7, sy, 0xFFCC33);
+                            GrLine(sx - 14, sy + 5, sx - 7, sy, 0xFFCC33);
+                        }
                     }
                 }
             }
@@ -134,105 +147,122 @@ U0 DrawFish()
 
 U0 DrawBird()
 {
-    I64 c = 0xFF3010;
-    GrTri(320, 228, 310, 248, 330, 248, c);
-    GrLine(310, 248, 320, 256, c);
-    GrLine(330, 248, 320, 256, c);
-    GrCircle(320, 240, 3, 0xFFFFFF);
+    I64 nx = 320 + Cos(Heading) * 16 / 256;
+    I64 ny = 276 + Sin(Heading) * 16 / 256;
+    I64 lx = 320 + Cos(Ang(Heading + 140)) * 13 / 256;
+    I64 ly = 276 + Sin(Ang(Heading + 140)) * 13 / 256;
+    I64 rx = 320 + Cos(Ang(Heading - 140)) * 13 / 256;
+    I64 ry = 276 + Sin(Ang(Heading - 140)) * 13 / 256;
+    GrTri(nx, ny, lx, ly, rx, ry, 0xFF3010);
+    GrCircle(320, 276, 3, 0xFFFFFF);
 }
 
 U0 DrawHUD()
 {
-    GrPrint(10, 10, 15, "Fish:");
-    GrInt(50, 10, 15, FishCount);
-    GrPrint(90, 10, 15, "Time:");
-    GrInt(140, 10, 15, ToI64(GameTime));
-    GrPrint(200, 10, 15, "Best:");
-    GrInt(250, 10, 15, ToI64(BestTime));
-    GrPrint(320, 10, 15, "Alt:");
-    GrInt(360, 10, 15, ToI64(BirdAlt));
-    GrPrint(420, 10, 15, "Up/Down alt  Left/Right turn  Esc quit");
+    GrRect(0, 0, 640, 80, 0x0A1020);
+    GrPrint(10, 10, 0xFFFFFF, "Fish:");
+    GrInt(60, 10, 0xFFFFFF, FishCnt);
+    GrPrint(100, 10, 0xFFFFFF, "Time:");
+    GrInt(150, 10, 0xFFFFFF, Ticks / 25);
+    GrPrint(200, 10, 0xFFFFFF, "Best:");
+    if (BestTicks < 99999)
+        GrInt(250, 10, 0xFFFFFF, BestTicks / 25);
+    GrPrint(320, 10, 0xFFFFFF, "Altitude:");
+    GrInt(400, 10, 0xFFFFFF, Alt);
+    GrPrint(450, 10, 0xFFFFFF, "Above ground:");
+    GrInt(550, 10, 0xFFFFFF, Agl);
+    GrPrint(10, 40, 0xFFFFFF, "Up/Down altitude  Left/Right turn  Esc quit");
+    if (Agl < 25)
+        GrPrint(10, 58, 0xFFCC33, "LOW - snatch the fish now!");
 }
 
 U0 HandleInput()
 {
     Key = PollKey();
     if (Key == 259)
-        BirdAlt = BirdAlt + 3;
+        Alt = Alt + 4;
     if (Key == 260)
-        BirdAlt = BirdAlt - 3;
+        Alt = Alt - 4;
     if (Key == 261)
-        BirdRoll = BirdRoll - 8;
+        Heading = Ang(Heading - 9);
     if (Key == 262)
-        BirdRoll = BirdRoll + 8;
+        Heading = Ang(Heading + 9);
     if (Key == 255)
         Running = 0;
 }
 
 U0 Update()
 {
-    F64 ground;
-    F64 dx;
-    F64 dy;
-    BirdH = Wrap(BirdH + BirdRoll * 0.35, 360);
-    BirdRoll = BirdRoll * 0.94;
-    BirdW = Wrap(BirdW + Cos(BirdH) * BirdSpeed, 640);
-    BirdY = Wrap(BirdY + Sin(BirdH) * BirdSpeed, 480);
-    BirdAlt = Clamp(BirdAlt, 5, 150);
-    GameTime = GameTime + 0.05;
-    ground = Elevation(BirdW, BirdY);
-    if (FishCount < 10)
+    I64 i = 0;
+    I64 dx;
+    I64 dy;
+    PX = PX + Cos(Heading) * 3 / 16;
+    PY = PY + Sin(Heading) * 3 / 16;
+    PX = Clamp(PX, 0, 639 * 16);
+    PY = Clamp(PY, 0, 479 * 16);
+    Alt = Clamp(Alt, 5, 220);
+    Ticks = Ticks + 1;
+    Ground = Elevation(PX / 16, PY / 16);
+    Agl = Alt - Ground;
+    if (Agl < 3)
     {
-        dx = FishX(FishCount) - BirdW;
-        dy = FishY(FishCount) - BirdY;
-        while (dx > 320)
-            dx = dx - 640;
-        while (dx < -320)
-            dx = dx + 640;
-        while (dy > 240)
-            dy = dy - 480;
-        while (dy < -240)
-            dy = dy + 480;
-        if (Abs(dx) < 14)
+        Running = 0;
+        return;
+    }
+    if (Agl < 25)
+    {
+        while (i < 10)
         {
-            if (Abs(dy) < 14)
+            if (((Caught >> i) & 1) == 0)
             {
-                if (BirdAlt < 28)
+                dx = FishX(i) - PX / 16;
+                dy = FishY(i) - PY / 16;
+                if (Abs(dx) < 20)
                 {
-                    if (ground < 20)
-                        FishCount = FishCount + 1;
+                    if (Abs(dy) < 20)
+                    {
+                        Caught = Caught | (1 << i);
+                        FishCnt = FishCnt + 1;
+                    }
                 }
             }
+            i = i + 1;
         }
     }
-    if (ground >= BirdAlt)
-        Running = 0;
-    if (FishCount >= 10)
+    if (FishCnt >= 10)
     {
         Running = 0;
         Won = 1;
-        if (GameTime < BestTime)
-            BestTime = GameTime;
+        if (Ticks < BestTicks)
+            BestTicks = Ticks;
     }
+}
+
+I64 WaitEnter()
+{
+    I64 k;
+    while (1)
+    {
+        k = PollKey();
+        if (k == 256)
+            return 1;
+        if (k == 255)
+            return 0;
+        Sleep(20);
+    }
+    return 0;
 }
 
 U0 Title()
 {
     Cls();
-    GrPrint(220, 150, 0xFFCC33, "TALONS");
-    GrPrint(170, 200, 15, "Catch 10 fish from the air");
-    GrPrint(170, 225, 15, "Up/Down: altitude  Left/Right: turn");
-    GrPrint(170, 250, 15, "Enter: fly  Esc: exit");
+    GrPrint(270, 120, 0xFFCC33, "TALONS");
+    GrPrint(190, 170, 0xFFFFFF, "Catch 10 fish from the air");
+    GrPrint(190, 195, 0xFFFFFF, "Up/Down: altitude   Left/Right: turn");
+    GrPrint(190, 220, 0xFFFFFF, "Fly low (above ground < 25) over a fish");
+    GrPrint(190, 245, 0xFFFFFF, "Red ground is too high - do not crash!");
+    GrPrint(190, 290, 0xFFFFFF, "Enter: fly   Esc: exit");
     Flush();
-    while (Running == 0)
-    {
-        Key = PollKey();
-        if (Key == 256)
-            Running = 1;
-        if (Key == 255)
-            return;
-        Sleep(20);
-    }
 }
 
 U0 EndScreen()
@@ -240,68 +270,58 @@ U0 EndScreen()
     Cls();
     if (Won == 1)
     {
-        GrPrint(200, 180, 0xFFCC33, "ALL FISH CAUGHT");
-        GrPrint(220, 210, 15, "Best time:");
-        GrInt(310, 210, 15, ToI64(BestTime));
+        GrPrint(240, 180, 0xFFCC33, "ALL FISH CAUGHT");
+        GrPrint(240, 210, 0xFFFFFF, "Time:");
+        GrInt(300, 210, 0xFFFFFF, Ticks / 25);
+        GrPrint(240, 235, 0xFFFFFF, "Best:");
+        GrInt(300, 235, 0xFFFFFF, BestTicks / 25);
     }
     else
     {
-        GrPrint(220, 180, 0xFF3010, "CRASHED");
-        GrPrint(200, 210, 15, "Fish caught:");
-        GrInt(295, 210, 15, FishCount);
+        GrPrint(270, 180, 0xFF3010, "CRASHED");
+        GrPrint(240, 210, 0xFFFFFF, "Fish caught:");
+        GrInt(350, 210, 0xFFFFFF, FishCnt);
     }
-    GrPrint(180, 250, 15, "Enter: fly again  Esc: exit");
+    GrPrint(210, 280, 0xFFFFFF, "Enter: fly again   Esc: exit");
     Flush();
-    while (Running == 0)
+}
+
+U0 Frame()
+{
+    HandleInput();
+    Update();
+    if (Running == 1)
     {
-        Key = PollKey();
-        if (Key == 256)
-            InitGame();
-        if (Key == 255)
-            return;
-        Sleep(20);
+        DrawWorld();
+        DrawFish();
+        DrawBird();
+        DrawHUD();
+        Flush();
     }
+    Sleep(40);
 }
 
 U0 main()
 {
-    BestTime = 9999;
-    Running = 0;
+    BestTicks = 99999;
+    InitGame();
     Title();
-    if (Running == 0)
+    if (WaitEnter() == 0)
+    {
+        Cls();
         return;
-    while (Running == 1)
-    {
-        HandleInput();
-        Update();
-        if (Running == 1)
-        {
-            DrawWorld();
-            DrawFish();
-            DrawBird();
-            DrawHUD();
-            Flush();
-        }
-        Sleep(40);
     }
-    while (Running == 0)
+    while (1)
     {
-        EndScreen();
-        if (Running == 0)
-            return;
+        InitGame();
+        Cls();
         while (Running == 1)
+            Frame();
+        EndScreen();
+        if (WaitEnter() == 0)
         {
-            HandleInput();
-            Update();
-            if (Running == 1)
-            {
-                DrawWorld();
-                DrawFish();
-                DrawBird();
-                DrawHUD();
-                Flush();
-            }
-            Sleep(40);
+            Cls();
+            return;
         }
     }
 }

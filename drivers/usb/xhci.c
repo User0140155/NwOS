@@ -1778,8 +1778,9 @@ static int controller_try_device(const pci_dev_t *dev)
         if (is64) ++i;
         break;
     }
-    if (!bar||bar>=0x100000000ull) {
-        g_xhci.status="xHCI PCI: MMIO BAR missing or above 4 GiB";
+    if (!bar || bar >= MMU_IDENTITY_MAP_LIMIT ||
+        XHCI_MMIO_MAP_SIZE > MMU_IDENTITY_MAP_LIMIT - bar) {
+        g_xhci.status="xHCI PCI: MMIO BAR is outside the 4 TiB identity map";
         return 0;
     }
     print("[XHCI]   mapping mmio\n");

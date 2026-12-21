@@ -9,6 +9,7 @@
 #define HC_MAX_VARS 768
 #define HC_MAX_FIXUPS 512
 #define HC_MAX_STR 1024
+#define HC_MAX_CALLFIX 2048
 
 typedef enum {
     HC_TOK_EOF = 0,
@@ -125,6 +126,7 @@ typedef struct {
     int param_count;
     char params[HC_MAX_PARAMS][HC_MAX_NAME];
     unsigned char param_types[HC_MAX_PARAMS];
+    int emit_idx;   /* index written into OP_FUNC_BEGIN (definition order); -1 = not defined yet */
 } HCFunc;
 
 typedef struct {
@@ -146,6 +148,13 @@ typedef struct {
     int fixup_count;
     HCFunc funcs[HC_MAX_FUNCS];
     int func_count;
+    int emit_count;                       /* number of FUNC_BEGIN emitted so far */
+    unsigned int callfix[HC_MAX_CALLFIX]; /* code offsets of OP_CALL function operands */
+    int callfix_count;
+    int gslot[256];       /* global variable slots (declared in the main wrapper) */
+    int gslot_count;
+    int ginit[256];       /* emit index of synthetic global-initializer functions */
+    int ginit_count;
     int main_func;
     int current_owner;
 

@@ -308,7 +308,9 @@ int nwo_run_console_argv(const char* filename, int argc,
     }
 
     print("NWO: executing (Ctrl+C stops)...\n\n");
+    nwo_vm_cancel_begin();   /* enable Ctrl+C in console mode too */
     result = nwo_execute(&program);
+    nwo_vm_cancel_end();
     nwo_unload(&program);
     nwo_run_leave();
     return result;

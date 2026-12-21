@@ -113,7 +113,8 @@ int rtl8169_probe(void)
             if (!pci_get_mmio_bar(&dev, 0, &bar, &is64) || bar == 0)
                 return -3;
 
-    if (bar >= 0x100000000ull)
+    if (bar >= MMU_IDENTITY_MAP_LIMIT ||
+        0x1000ull > MMU_IDENTITY_MAP_LIMIT - bar)
         return -4;
 
     mmio = (volatile unsigned char *)(uintptr_t)bar;

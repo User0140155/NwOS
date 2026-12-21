@@ -66,6 +66,16 @@ static const char* hc_strstr(const char* hay, const char* needle){ if(!hay||!nee
 #define OP_NOT          0x48
 #define OP_OUT          0x50
 #define OP_OUT_ENDL     0x51
+#define OP_TIME_PRINT   0x60
+#define OP_COLOR        0x61
+#define OP_MOUSE_X      0x6E
+#define OP_MOUSE_Y      0x6F
+#define OP_MOUSE_BTN    0x77
+#define OP_UPTIME_SEC   0xA8
+#define OP_TIME_HOUR    0xAB
+#define OP_TIME_MINUTE  0xAC
+#define OP_TIME_SECOND  0xAD
+#define OP_IN           0x52
 #define OP_FUNC_BEGIN   0x70
 #define OP_FUNC_END     0x71
 #define OP_CALL         0x72
@@ -530,7 +540,42 @@ static int hc_add_func(HCCompiler* c, const char* name, unsigned char ret)
     memset(f,0,sizeof(*f));
     strncpy(f->name,name,HC_MAX_NAME-1);
     f->ret_type = ret;
+    f->emit_idx = -1;
     return c->func_count++;
+}
+
+/* The NWO VM numbers functions in the order their OP_FUNC_BEGIN appear in the
+   bytecode.  The compiler's own table is numbered in order of first *mention*
+   (a call can come before the definition), so the two numberings differ as
+   soon as anything is called before it is defined.  Calls therefore record
+   where their operand lives and get remapped to the definition order once
+   all functions are known (hc_resolve_calls). */
+static void hc_emit_call(HCCompiler* c, int fi, unsigned int argc)
+{
+    hc_emit_byte(c, OP_CALL);
+    if (c->callfix_count >= HC_MAX_CALLFIX) { hc_set_error(c, "too many function calls (max 2048)"); return; }
+    c->callfix[c->callfix_count++] = c->code_size;
+    hc_emit_u32(c, (unsigned int)fi);
+    hc_emit_u32(c, argc);
+}
+
+static void hc_resolve_calls(HCCompiler* c)
+{
+    for (int i=0;i<c->callfix_count && !c->error;i++) {
+        unsigned int pos = c->callfix[i];
+        unsigned int fi = (unsigned int)c->code[pos] | ((unsigned int)c->code[pos+1]<<8) |
+                          ((unsigned int)c->code[pos+2]<<16) | ((unsigned int)c->code[pos+3]<<24);
+        if (fi >= (unsigned int)c->func_count || c->funcs[fi].emit_idx < 0) {
+            char msg[256]; unsigned p=0; msg[0]=0;
+            hc_str_append(msg,sizeof(msg),&p,c->filename?c->filename:"<source>");
+            hc_str_append(msg,sizeof(msg),&p,": call to undefined function '");
+            hc_str_append(msg,sizeof(msg),&p,fi < (unsigned int)c->func_count ? c->funcs[fi].name : "?");
+            hc_str_append(msg,sizeof(msg),&p,"'");
+            hc_set_error(c,msg);
+            return;
+        }
+        hc_patch_u32(c, pos, (unsigned int)c->funcs[fi].emit_idx);
+    }
 }
 
 static void hc_emit_slot_load(HCCompiler* c, const char* name)
@@ -604,6 +649,80 @@ static unsigned char hc_type_byte_from_tok(HCTokenType t)
     }
 }
 
+
+/* TempleOS-style alternative names -> the canonical builtin names used below */
+static void hc_alias(char* name)
+{
+    static const char* const map[][2] = {
+        {"AbsI64","Abs"}, {"MinI64","Min"}, {"MaxI64","Max"}, {"ClampI64","Clamp"},
+        {"SignI64","Sgn"}, {"Sign","Sgn"}, {"GetChar","GetKey"}, {"ScanChar","PollKey"},
+        {"DocClear","Cls"}, {"GetNum","GetI64"}, {"tS","Uptime"}, {"Msleep","Sleep"},
+        {"MsX","MouseX"}, {"MsY","MouseY"}, {"MsButtons","MouseButtons"}, {"Color","TextColor"},
+        {0,0}
+    };
+    for (int i=0; map[i][0]; i++)
+        if (strcmp(name, map[i][0])==0) { strncpy(name, map[i][1], HC_MAX_NAME-1); name[HC_MAX_NAME-1]='\0'; return; }
+}
+
+/* Extra value-returning builtins built from existing VM opcodes.  Arguments
+   are already on the stack.  Returns 1 if handled (a value was pushed). */
+static int hc_emit_extra_builtin(HCCompiler* c, const char* name, int argc)
+{
+    if (hc_find_func(c,name) >= 0) return 0;   /* user function wins */
+    if (argc==0) {
+        if (strcmp(name,"Uptime")==0)       { hc_emit_byte(c, OP_UPTIME_SEC);  return 1; }
+        if (strcmp(name,"Hour")==0)         { hc_emit_byte(c, OP_TIME_HOUR);   return 1; }
+        if (strcmp(name,"Minute")==0)       { hc_emit_byte(c, OP_TIME_MINUTE); return 1; }
+        if (strcmp(name,"Second")==0)       { hc_emit_byte(c, OP_TIME_SECOND); return 1; }
+        if (strcmp(name,"MouseX")==0)       { hc_emit_byte(c, OP_MOUSE_X);     return 1; }
+        if (strcmp(name,"MouseY")==0)       { hc_emit_byte(c, OP_MOUSE_Y);     return 1; }
+        if (strcmp(name,"MouseButtons")==0) { hc_emit_byte(c, OP_MOUSE_BTN);   return 1; }
+        if (strcmp(name,"PrintTime")==0)    { hc_emit_byte(c, OP_TIME_PRINT); hc_emit_int(c,0); return 1; }
+        if (strcmp(name,"Yield")==0)        { hc_emit_int(c,1); hc_emit_byte(c, OP_SLEEP); hc_emit_int(c,0); return 1; }
+        if (strcmp(name,"RandU16")==0)      { hc_emit_int(c,65536); hc_emit_byte(c, OP_RAND); return 1; }
+        if (strcmp(name,"RandU8")==0)       { hc_emit_int(c,256);   hc_emit_byte(c, OP_RAND); return 1; }
+        if (strcmp(name,"Rand100")==0)      { hc_emit_int(c,100);   hc_emit_byte(c, OP_RAND); return 1; }
+    }
+    if (argc==1) {
+        if (strcmp(name,"TextColor")==0)    { hc_emit_byte(c, OP_COLOR); hc_emit_int(c,0); return 1; }
+        if (strcmp(name,"Sqr")==0)          { /* x*x without a dup opcode: not available */ return 0; }
+    }
+    return 0;
+}
+
+static void hc_parse_print_format(HCCompiler* c)
+{
+    char str[HC_MAX_STR]; char buf[HC_MAX_STR]; int bi=0;
+    hc_advance(c);
+    strncpy(str,c->prev.text,HC_MAX_STR-1); str[HC_MAX_STR-1]='\0';
+    for (char* p=str; *p && !c->error; p++) {
+        if (*p==0x01) { if (bi<HC_MAX_STR-1) buf[bi++]='{'; continue; }
+        if (*p==0x02) { if (bi<HC_MAX_STR-1) buf[bi++]='}'; continue; }
+        if (*p=='%' && p[1]=='%') { if (bi<HC_MAX_STR-1) buf[bi++]='%'; p++; continue; }
+        if (*p=='%') {
+            char* q=p+1;
+            while ((*q>='0'&&*q<='9')||*q=='.'||*q=='-'||*q=='l'||*q=='h') q++;
+            if (*q=='d'||*q=='i'||*q=='u'||*q=='s'||*q=='c'||*q=='x'||*q=='X') {
+                buf[bi]='\0';
+                if (bi>0) { hc_emit_string(c,buf); hc_emit_byte(c,OP_OUT); bi=0; }
+                if (!hc_accept(c, HC_TOK_COMMA)) { hc_set_error(c,"Print: missing argument for %%%s", "format"); return; }
+                hc_parse_expression(c);
+                hc_emit_byte(c, OP_OUT);
+                p=q; continue;
+            }
+        }
+        if (*p=='\n') {
+            buf[bi]='\0';
+            if (bi>0) { hc_emit_string(c,buf); hc_emit_byte(c,OP_OUT); }
+            hc_emit_byte(c,OP_OUT_ENDL); bi=0; continue;
+        }
+        if (bi<HC_MAX_STR-1) buf[bi++]=*p;
+    }
+    buf[bi]='\0';
+    if (bi>0) { hc_emit_string(c,buf); hc_emit_byte(c,OP_OUT); }
+    while (hc_accept(c, HC_TOK_COMMA)) { hc_parse_expression(c); hc_emit_byte(c, OP_POP); }
+}
+
 static void hc_parse_primary(HCCompiler* c)
 {
     if (c->error) return;
@@ -632,6 +751,7 @@ static void hc_parse_primary(HCCompiler* c)
 
     if (hc_accept(c, HC_TOK_IDENT)) {
         char name[HC_MAX_NAME]; strncpy(name, c->prev.text, HC_MAX_NAME-1); name[HC_MAX_NAME-1]='\0';
+        if (hc_find_func(c,name) < 0) hc_alias(name);
         if (hc_accept(c, HC_TOK_LPAREN)) {
 
             if (strcmp(name,"StrPrint")==0) {
@@ -682,6 +802,8 @@ static void hc_parse_primary(HCCompiler* c)
             if (strcmp(name,"Sleep")==0 && argc>=1) { for(int i=1;i<argc;i++) hc_emit_byte(c,OP_POP); hc_emit_byte(c, OP_SLEEP); hc_emit_int(c,0); return; }
             if (strcmp(name,"GetKey")==0 && argc==0) { hc_emit_byte(c, OP_GETKEY); return; }
             if (strcmp(name,"PollKey")==0 && argc==0) { hc_emit_byte(c, OP_POLLKEY); return; }
+            if (strcmp(name,"GetI64")==0 && argc==0) { hc_emit_byte(c, OP_IN); return; }
+            if (hc_emit_extra_builtin(c, name, argc)) return;
             if (strcmp(name,"Cls")==0 && argc==0) { hc_emit_byte(c, OP_CLEAR); hc_emit_int(c,0); return; }
             if (strcmp(name,"GrLine")==0 && argc==5) { hc_emit_byte(c, OP_DRAW_LINE); hc_emit_int(c,0); return; }
             if (strcmp(name,"GrRect")==0 && argc==5) { hc_emit_byte(c, OP_RECT); hc_emit_int(c,0); return; }
@@ -706,9 +828,7 @@ static void hc_parse_primary(HCCompiler* c)
 
                 fi = hc_add_func(c, name, 1);
             }
-            hc_emit_byte(c, OP_CALL);
-            hc_emit_u32(c, (unsigned int)fi);
-            hc_emit_byte(c, (unsigned char)argc);
+            hc_emit_call(c, fi, (unsigned int)argc);
             return;
         }
 
@@ -1056,6 +1176,13 @@ static void hc_parse_statement(HCCompiler* c)
         if (hc_accept(c, HC_TOK_PLUSPLUS)) { hc_emit_slot_load(c,name); hc_emit_int(c,1); hc_emit_byte(c,OP_ADD); hc_emit_slot_store(c,name); hc_expect(c,HC_TOK_SEMI,"';'"); return; }
         if (hc_accept(c, HC_TOK_MINUSMINUS)) { hc_emit_slot_load(c,name); hc_emit_int(c,1); hc_emit_byte(c,OP_SUB); hc_emit_slot_store(c,name); hc_expect(c,HC_TOK_SEMI,"';'"); return; }
         if (hc_accept(c, HC_TOK_LPAREN)) {
+            if (hc_find_func(c,name) < 0) hc_alias(name);
+            if (strcmp(name,"Print")==0 && hc_check(c, HC_TOK_STRING)) {
+                hc_parse_print_format(c);
+                hc_expect(c, HC_TOK_RPAREN, "')'");
+                hc_expect(c, HC_TOK_SEMI,"';'");
+                return;
+            }
 
             if (strcmp(name,"StrPrint")==0) {
                 int argc=0;
@@ -1141,21 +1268,24 @@ static void hc_parse_statement(HCCompiler* c)
             if (strcmp(name,"Sgn")==0 && argc>=1) { for(int i=1;i<argc;i++) hc_emit_byte(c,OP_POP); hc_emit_byte(c, OP_SGN); hc_emit_byte(c, OP_POP); hc_expect(c, HC_TOK_SEMI,"';'"); return; }
             if (strcmp(name,"GetKey")==0 && argc==0) { hc_emit_byte(c, OP_GETKEY); hc_emit_byte(c, OP_POP); hc_expect(c, HC_TOK_SEMI,"';'"); return; }
             if (strcmp(name,"PollKey")==0 && argc==0) { hc_emit_byte(c, OP_POLLKEY); hc_emit_byte(c, OP_POP); hc_expect(c, HC_TOK_SEMI,"';'"); return; }
+            if (strcmp(name,"GetI64")==0 && argc==0) { hc_emit_byte(c, OP_IN); hc_emit_byte(c, OP_POP); hc_expect(c, HC_TOK_SEMI,"';'"); return; }
+            if (hc_emit_extra_builtin(c, name, argc)) { hc_emit_byte(c, OP_POP); hc_expect(c, HC_TOK_SEMI,"';'"); return; }
 
             int fi = hc_find_func(c,name);
             if (fi < 0) {
                 fi = hc_add_func(c,name,1);
             }
-            hc_emit_byte(c, OP_CALL);
-            hc_emit_u32(c,(unsigned int)fi);
-            hc_emit_byte(c,(unsigned char)argc);
+            hc_emit_call(c, fi, (unsigned int)argc);
             hc_emit_byte(c, OP_POP);
             hc_expect(c, HC_TOK_SEMI,"';'");
             return;
         }
 
         if (hc_check(c, HC_TOK_SEMI)) {
-
+            if (hc_find_func(c,name) < 0) hc_alias(name);
+            if (strcmp(name,"Yield")==0 || strcmp(name,"PrintTime")==0) {
+                hc_emit_extra_builtin(c, name, 0); hc_emit_byte(c, OP_POP); hc_expect(c, HC_TOK_SEMI,"';'"); return;
+            }
             if (strcmp(name,"Hlt")==0) { hc_emit_byte(c, OP_ASM_HLT); hc_expect(c, HC_TOK_SEMI,"';'"); return; }
             if (strcmp(name,"WindowLoop")==0) { hc_emit_byte(c, OP_WINDOW_LOOP); hc_expect(c, HC_TOK_SEMI,"';'"); return; }
             if (strcmp(name,"Ringzero")==0 || strcmp(name,"Ring0")==0) { hc_expect(c, HC_TOK_SEMI,"';'"); return; }
@@ -1165,9 +1295,7 @@ static void hc_parse_statement(HCCompiler* c)
 
             int fi = hc_find_func(c,name);
             if (fi >= 0) {
-                hc_emit_byte(c, OP_CALL);
-                hc_emit_u32(c,(unsigned int)fi);
-                hc_emit_byte(c,0);
+                hc_emit_call(c, fi, 0);
                 hc_emit_byte(c, OP_POP);
                 hc_expect(c, HC_TOK_SEMI,"';'");
                 return;
@@ -1255,13 +1383,26 @@ static void hc_parse_function(HCCompiler* c, HCTokenType ret_tok)
         return;
     }
 
+    if (fn->emit_idx >= 0) {
+        char msg[256]; unsigned p=0; msg[0]=0;
+        hc_str_append(msg,sizeof(msg),&p,c->filename?c->filename:"<source>");
+        hc_str_append(msg,sizeof(msg),&p,": function '");
+        hc_str_append(msg,sizeof(msg),&p,name);
+        hc_str_append(msg,sizeof(msg),&p,"' defined twice");
+        hc_set_error(c,msg);
+        return;
+    }
+    fn->emit_idx = c->emit_count++;
     c->current_owner = fi;
     hc_emit_byte(c, OP_FUNC_BEGIN);
-    hc_emit_u32(c, (unsigned int)fi);
+    hc_emit_u32(c, (unsigned int)fn->emit_idx);
 
-    unsigned char nlen = (unsigned char)strlen(name);
+    /* the user's main() is emitted as "__main"; the real "main" the VM starts
+       at is a wrapper emitted at the end (see hc_emit_main_wrapper) */
+    const char* emit_name = (strcmp(name,"main")==0) ? "__main" : name;
+    unsigned char nlen = (unsigned char)strlen(emit_name);
     hc_emit_byte(c, nlen);
-    for (int i=0;i<nlen;i++) hc_emit_byte(c, (unsigned char)name[i]);
+    for (int i=0;i<nlen;i++) hc_emit_byte(c, (unsigned char)emit_name[i]);
     hc_emit_byte(c, ret_type);
     hc_emit_byte(c, (unsigned char)fn->param_count);
     for (int i=0;i<fn->param_count;i++) {
@@ -1276,6 +1417,32 @@ static void hc_parse_function(HCCompiler* c, HCTokenType ret_tok)
 
     hc_emit_byte(c, OP_FUNC_END);
     c->current_owner = c->main_func >= 0 ? c->main_func : 0;
+}
+
+/* The VM starts at the function named "main" with call depth 0.  Variables that
+   are first bound at depth > 0 are shadowed and wiped when that function
+   returns, so globals must be bound at depth 0: the wrapper declares them all,
+   runs the global initializers, then calls the user's main(). */
+static void hc_emit_main_wrapper(HCCompiler* c, int user_main)
+{
+    int idx = c->emit_count++;
+    hc_emit_byte(c, OP_FUNC_BEGIN);
+    hc_emit_u32(c, (unsigned int)idx);
+    hc_emit_byte(c, 4); hc_emit_byte(c,'m'); hc_emit_byte(c,'a'); hc_emit_byte(c,'i'); hc_emit_byte(c,'n');
+    hc_emit_byte(c, 0); hc_emit_byte(c, 0);
+    for (int i=0;i<c->gslot_count;i++) {
+        hc_emit_byte(c, OP_DECLARE);
+        hc_emit_u32(c, (unsigned int)c->gslot[i]);
+        hc_emit_byte(c, c->syms[c->gslot[i]].type);
+    }
+    for (int i=0;i<c->ginit_count;i++) {
+        hc_emit_byte(c, OP_CALL); hc_emit_u32(c, (unsigned int)c->ginit[i]); hc_emit_u32(c, 0);
+        hc_emit_byte(c, OP_POP);
+    }
+    hc_emit_byte(c, OP_CALL); hc_emit_u32(c, (unsigned int)c->funcs[user_main].emit_idx); hc_emit_u32(c, 0);
+    hc_emit_byte(c, OP_POP);
+    hc_emit_byte(c, OP_RETURN_VOID);
+    hc_emit_byte(c, OP_FUNC_END);
 }
 
 static void hc_parse_toplevel(HCCompiler* c)
@@ -1304,15 +1471,25 @@ static void hc_parse_toplevel(HCCompiler* c)
             char gname[HC_MAX_NAME]; strncpy(gname,c->cur.text,HC_MAX_NAME-1); gname[HC_MAX_NAME-1]='\0';
             hc_advance(c);
             int slot = hc_add_sym(c, gname, 0 , hc_type_byte_from_tok(tt));
-            (void)slot;
+            if (slot >= 0 && c->gslot_count < 256) c->gslot[c->gslot_count++] = slot;
             if (hc_accept(c, HC_TOK_ASSIGN)) {
-
-                int depth=0;
-                while(!c->error && !hc_check(c,HC_TOK_EOF)) {
-                    if (hc_check(c,HC_TOK_LPAREN)) depth++;
-                    if (hc_check(c,HC_TOK_RPAREN)) { if(depth==0) break; depth--; }
-                    if (depth==0 && (hc_check(c,HC_TOK_COMMA) || hc_check(c,HC_TOK_SEMI))) break;
-                    hc_advance(c);
+                /* initializer: compiled as a tiny synthetic function that the
+                   main wrapper calls once at startup */
+                if (slot >= 0 && c->ginit_count < 256) {
+                    int gi = c->emit_count++;
+                    int saved_owner = c->current_owner;
+                    c->ginit[c->ginit_count++] = gi;
+                    hc_emit_byte(c, OP_FUNC_BEGIN);
+                    hc_emit_u32(c, (unsigned int)gi);
+                    hc_emit_byte(c, 4); hc_emit_byte(c,'_'); hc_emit_byte(c,'_'); hc_emit_byte(c,'g'); hc_emit_byte(c,'i');
+                    hc_emit_byte(c, 0); hc_emit_byte(c, 0);
+                    hc_parse_expression(c);
+                    hc_emit_byte(c, OP_STORE); hc_emit_u32(c, (unsigned int)slot);
+                    hc_emit_byte(c, OP_RETURN_VOID);
+                    hc_emit_byte(c, OP_FUNC_END);
+                    c->current_owner = saved_owner;
+                } else {
+                    hc_set_error(c, "too many global initializers");
                 }
             }
         } while (hc_accept(c, HC_TOK_COMMA));
@@ -1640,6 +1817,10 @@ int holyc_compile_source(const char* source, unsigned int source_size,
     c.current_owner = 0;
     c.error = 0;
     c.func_count = 0;
+    c.emit_count = 0;
+    c.callfix_count = 0;
+    c.gslot_count = 0;
+    c.ginit_count = 0;
     c.sym_count = 0;
     c.fixup_count = 0;
     c.loop_depth = 0;
@@ -1680,7 +1861,16 @@ int holyc_compile_source(const char* source, unsigned int source_size,
         if (c.syms[i].owner == 0) c.syms[i].owner = c.main_func;
     }
 
-    hc_process_fixups(&c);
+    if (c.funcs[c.main_func].emit_idx < 0) {
+        { unsigned p=0; g_hc_err[0]=0; hc_str_append(g_hc_err,sizeof(g_hc_err),&p,c.filename?c.filename:"<source>"); hc_str_append(g_hc_err,sizeof(g_hc_err),&p,": no main() function"); }
+#ifndef __KERNEL__
+        free(c.code);
+#endif
+        return 0;
+    }
+    hc_emit_main_wrapper(&c, c.main_func);
+    hc_resolve_calls(&c);
+    if (!c.error) hc_process_fixups(&c);
     if (c.error) {
 #ifndef __KERNEL__
         free(c.code);

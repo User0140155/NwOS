@@ -4,6 +4,9 @@
 #include <stdint.h>
 #include <stddef.h>
 
+/* Bootstrap identity mapping covers physical addresses below 4 TiB. */
+#define MMU_IDENTITY_MAP_LIMIT 0x40000000000ull
+
 /* Mark the identity-mapped physical range [phys, phys+size) as uncached.
  *
  * The bootstrap page tables identity-map the first 4 TiB.  RAM is mapped

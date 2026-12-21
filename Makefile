@@ -41,8 +41,8 @@ SERIAL_DEBUG ?= 0
 REQUIRED_TOOLS := $(CLANG) $(LD_LLD) $(NASM) $(PYTHON) $(SHA256SUM) $(FILE)
 
 # GRUB modules embedded in the live ISO and in the installed-system EFI app.
-GRUB_ISO_MODULES := all_video gfxterm part_gpt part_msdos fat iso9660 search search_fs_file multiboot2 test
-GRUB_EFI_MODULES := efi_gop video part_gpt part_msdos fat search search_fs_file multiboot2 test normal
+GRUB_ISO_MODULES := video all_video gfxterm part_gpt part_msdos fat iso9660 search search_fs_file multiboot2 test
+GRUB_EFI_MODULES := efi_gop video all_video gfxterm part_gpt part_msdos fat search search_fs_file multiboot2 test normal
 
 KERNEL_CFLAGS := \
     --target=$(TARGET) \
@@ -113,12 +113,9 @@ SOURCES_REL := \
 	sys/kernel/sysinfo/uname.c \
 	sys/kernel/sysinfo/date_create.c \
     sys/kernel/fs/split_file_path.c \
-    sys/kernel/games/game_guess.c \
     sys/kernel/games/game_word.c \
     sys/kernel/games/games_menu.c \
     sys/kernel/games/hangman.c \
-    sys/kernel/games/higher_lower.c \
-    sys/kernel/games/tictactoe.c \
     sys/kernel/hw/debug_serial.c \
     sys/kernel/hw/acpi_find_fadt.c \
     sys/kernel/hw/acpi_find_s5.c \
@@ -176,7 +173,6 @@ SOURCES_REL := \
     sys/kernel/nwoloader/nwo_vm.c \
     sys/kernel/nwoloader/nwo_runner.c \
     sys/kernel/nwoloader/nwo_native.c \
-    sys/kernel/Apps/Games/slot.c \
     sys/kernel/Apps/Games/game_memory.c \
     sys/kernel/Apps/fileStats/filestats.c \
     sys/kernel/Apps/baseconverter/baseconverter.c \
@@ -208,8 +204,6 @@ SOURCES_REL := \
     sys/kernel/memory/pmm.c \
     sys/kernel/memory/mmu.c \
     drivers/usb/xhci.c \
-    sys/kernel/Apps/Games/rps.c \
-    sys/kernel/Apps/Games/game_coin.c \
     sys/kernel/utf8.c \
     compiler/lexer/lexer.c \
     compiler/parser/parser.c \

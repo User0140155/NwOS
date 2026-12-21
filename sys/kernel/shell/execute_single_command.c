@@ -16,6 +16,18 @@ typedef struct
 static void cmd_help(void);
 static void cmd_talons(void);
 
+/* Games written in HolyC: /sys/nwsys/games/bin/*.nwo */
+static void hc_game(const char* nwo) { run_nwo_from_dir("/sys/nwsys/games/bin", nwo); }
+static void cmd_g_guess(void)   { hc_game("Guess.nwo"); }
+static void cmd_g_guessh(void)  { hc_game("GuessHard.nwo"); }
+static void cmd_g_coin(void)    { hc_game("Coin.nwo"); }
+static void cmd_g_dice(void)    { hc_game("Dice.nwo"); }
+static void cmd_g_highlow(void) { hc_game("HigherLower.nwo"); }
+static void cmd_g_math(void)    { hc_game("MathQuiz.nwo"); }
+static void cmd_g_rps(void)     { hc_game("Rps.nwo"); }
+static void cmd_g_ttt(void)     { hc_game("TicTacToe.nwo"); }
+static void cmd_g_slots(void)   { hc_game("Slots.nwo"); }
+
 static const Command commands[] =
 {
     CMD    ("help",         cmd_help,        "help   - show commands"),
@@ -97,16 +109,17 @@ static const Command commands[] =
     CMD    ("datec",        dateCr,          0),
     CMD    ("games old",    games,           0),
     CMD    ("testH",        testH,           0),
-    CMD    ("guessh",       game_guessh,     0),
-    CMD    ("game coin",    game_coin,       0),
-    CMD    ("game dice",    game_dice,       0),
-    CMD    ("game highlow", game_higher_lower, 0),
-    CMD    ("game math",    game_math,       0),
+    CMD    ("guessh",       cmd_g_guessh,    0),
+    CMD    ("game coin",    cmd_g_coin,      0),
+    CMD    ("game dice",    cmd_g_dice,      0),
+    CMD    ("game highlow", cmd_g_highlow, 0),
+    CMD    ("game math",    cmd_g_math,      0),
     CMD    ("word",         game_word,       0),
-    CMD    ("guess",        game_guess,      0),
-    CMD    ("rps",          game_rps,        0),
+    CMD    ("guess",        cmd_g_guess,     0),
+    CMD    ("rps",          cmd_g_rps,       0),
     CMD    ("hangman",      game_hangman,    0),
-    CMD    ("tictactoe",    game_tictactoe, 0),
+    CMD    ("slots",        cmd_g_slots,    0),
+    CMD    ("tictactoe",    cmd_g_ttt,        0),
     CMD    ("uname",        uname,          0),
     CMD    ("uname -r",     uname_r,        0),
     CMD    ("uname -p",     uname_p,        0),
@@ -170,7 +183,7 @@ static void cmd_help(void)
 
 static void cmd_talons(void)
 {
-    run_nwo_from_dir("/bin", "Talons.nwo");
+    run_nwo_from_dir("/sys/nwsys/games/bin", "Talons.nwo");
 }
 
 int execute_single_command(char* command)

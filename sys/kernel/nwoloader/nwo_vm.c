@@ -14,6 +14,7 @@ void set_color(unsigned char color);
 
 int keyboard_getkey(void);
 int keyboard_pollkey(void);
+void keyboard_poll_hw(void);
 unsigned char keyboard_get_modifiers(void);
 #define KEY_MOD_LALT (1u<<2)
 #define KEY_MOD_RALT (1u<<6)
@@ -209,8 +210,11 @@ unsigned int port_inl(unsigned short port);
 #define OP_DRIVE_ENTER    0xE7
 #define OP_DISK_MODEL     0xE8
 
-#define OP_JUMP         0x80
-#define OP_JUMP_FALSE   0x81
+#define OP_JUMP             0x80
+#define OP_JUMP_FALSE       0x81
+/* HolyC do/while emits 0x82 as "jump if not zero". NwC declares 0x82 as
+ * OP_BREAK but never emits it, so the slot is free in the VM. */
+#define OP_JUMP_NOT_ZERO    0x82
 
 #define NWO_STACK_SIZE      128
 #define NWO_VARIABLES       768
@@ -633,8 +637,9 @@ static int  vm_file_len = 0;
 #define OP_TEX_COLUMN   0xED
 #define OP_TEX_COLUMN_W 0xEE
 
-#define OP_JUMP         0x80
-#define OP_JUMP_FALSE   0x81
+#define OP_JUMP          0x80
+#define OP_JUMP_FALSE    0x81
+#define OP_JUMP_NOT_ZERO 0x82
 
 #define OP_HALT         0xFF
 
@@ -1910,6 +1915,7 @@ static int vm_scan_functions(
 
             case OP_JUMP:
             case OP_JUMP_FALSE:
+            case OP_JUMP_NOT_ZERO:
                 if (ip + 4 > program->code_size)
                     return 0;
                 ip += 4;
@@ -1984,7 +1990,13 @@ int nwo_execute(
     while (vm.running)
     {
         unsigned char opcode;
-        if (++vm_yield_counter > 4096) { vm_yield_counter = 0; }
+        if (++vm_yield_counter > 4096)
+        {
+            vm_yield_counter = 0;
+            /* let Ctrl+C reach programs that never read the keyboard */
+            if (vm_cancel_enabled)
+                keyboard_poll_hw();
+        }
 
         if (vm_gui_root_active && vm.call_sp == 0 && vm.ip >= program->code_size)
         {
@@ -4293,6 +4305,7 @@ int nwo_execute(
                 else
                     fb_present();
                 while (vm.running) {
+                    keyboard_poll_hw();   /* without this Ctrl+C is never decoded */
                     if (vm_cancel_requested || keyboard_take_ctrl_c()) {
                         vm_cancel_requested = 1;
                         vm.running = 0;
@@ -4592,6 +4605,26 @@ int nwo_execute(
                     return -1;
 
                 if (!vm_to_int(&value))
+                    vm.ip = target;
+
+                break;
+            }
+
+            case OP_JUMP_NOT_ZERO:
+            {
+                unsigned int target;
+                VmValue value;
+
+                if (!vm_read_u32(&vm, &target))
+                    return -1;
+
+                if (!vm_pop(&vm, &value))
+                    return -1;
+
+                if (target > program->code_size)
+                    return -1;
+
+                if (vm_to_int(&value))
                     vm.ip = target;
 
                 break;
