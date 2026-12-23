@@ -11,4 +11,6 @@ void nwo_vm_cancel_end(void);
 int nwo_vm_cancelled(void);
 void nwo_vm_request_cancel(void);
 
+void nwo_vm_set_args(int argc, const char* const* argv);
+
 #endif

@@ -108,6 +108,15 @@ const char* audio_backend_name(void)
 {
     if (g_active < 0)
         return "none";
+    if (g_active == 0)
+        return hda_controller_name();
 
     return g_drivers[g_active].name;
+}
+
+const char* audio_codec_name(void)
+{
+    if (g_active == 0)
+        return hda_codec_name();
+    return 0;
 }

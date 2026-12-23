@@ -4,6 +4,7 @@
 #include <stddef.h>
 
 #define HC_MAX_NAME 64
+#define HC_MAX_BUTTONS 32
 #define HC_MAX_PARAMS 16
 #define HC_MAX_FUNCS 128
 #define HC_MAX_VARS 768
@@ -168,6 +169,9 @@ typedef struct {
     int error;
     const char* filename;
     char err_msg[256];
+
+    int button_count;                 /* GrButton call sites */
+    int button_func[HC_MAX_BUTTONS];  /* function each one calls */
 } HCCompiler;
 
 int holyc_compile_source(const char* source, unsigned int source_size,

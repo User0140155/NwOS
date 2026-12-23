@@ -1,13 +1,5 @@
 #include "nwos_internal.h"
 
-/*
- * connect -iso <file.iso>
- *
- * The ISO9660 image is imported into /cdrom/<image-name>/ so the normal
- * `ls`, `cd`, `cat`, `run` and editor commands can browse its contents.
- * The connected media are also listed by `disks`.
- */
-
 #define CDROM_MAX_MEDIA  8
 #define CDROM_DEPTH      16
 #define CDROM_PATH_MAX   256

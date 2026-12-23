@@ -682,6 +682,13 @@ void terminal_draw_stored_cell(int physical_line, int col, int screen_row);
 void terminal_draw_row(int logical_line, int screen_row);
 void terminal_draw_blank_row(int screen_row);
 void terminal_draw_cursor(void);
+
+/* term/cursor.c */
+void terminal_cursor_at(int col, int screen_row);
+void cursor_input_begin(void);
+void cursor_input_end(void);
+void cursor_service(void);
+void cursor_set_mouse(int visible);
 void terminal_prepare_output(void);
 int read_password(char* buffer, int max);
 void nw_sha256_transform(nw_sha256_ctx_t* ctx, const uint8_t data[64]);

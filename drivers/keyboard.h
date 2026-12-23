@@ -65,6 +65,7 @@ void keyboard_init(void);
 int keyboard_getkey(void);
 int keyboard_pollkey(void);
 void keyboard_poll_hw(void);
+int keyboard_key_down(int key);   /* 1 while the key is held */
 int keyboard_take_ctrl_c(void);
 void keyboard_usb_hid_submit_boot_report(const uint8_t report[8]);
 uint8_t keyboard_get_modifiers(void);

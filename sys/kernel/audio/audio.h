@@ -24,6 +24,8 @@ int audio_player_active(void);
 int audio_player_paused(void);
 
 const char* audio_backend_name(void);
+/* Returns the active HDA codec name, or 0 for non-HDA backends. */
+const char* audio_codec_name(void);
 
 void startup_sound_start(void);
 

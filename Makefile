@@ -194,7 +194,13 @@ SOURCES_REL := \
     sys/kernel/network/timer.c \
     sys/kernel/network/net.c \
     sys/kernel/fb.c \
+    sys/kernel/gfx3d.c \
+	sys/kernel/nwoloader/nwo_hcfile.c \
+    sys/kernel/term/cursor.c \
     sys/kernel/image/img_decoder.c \
+    sys/kernel/image/img_encoder.c \
+    sys/kernel/shell/cmd_mvcp.c \
+    sys/kernel/Apps/godkeys/godkeys.c \
 	sys/kernel/time.c \
     sys/kernel/Apps/Games/snake.c \
     sys/kernel/memory/mem.c \
@@ -213,6 +219,7 @@ SOURCES_REL := \
     compiler/nwc_stdio.c \
     compiler/nwc_kernel.c \
     compiler/HolyC/holyc.c \
+    compiler/HolyC/hcpp.c \
     sys/kernel/package.c \
 	sys/kernel/installer.c \
     sys/kernel/shell/cmd_link.c \

@@ -9,6 +9,10 @@
 int hda_init(void);
 int hda_ready(void);
 
+/* Human-readable identity of the selected HDA controller and codec. */
+const char* hda_controller_name(void);
+const char* hda_codec_name(void);
+
 int hda_play_wav(const uint8_t* wav, uint32_t size);
 
 void hda_service(void);

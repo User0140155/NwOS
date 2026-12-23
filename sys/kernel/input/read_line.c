@@ -1,4 +1,5 @@
 #include "nwos_internal.h"
+#include "../Apps/godkeys/godkeys.h"
 
 void history_add_command(const char* cmd)
 {
@@ -242,7 +243,7 @@ static void input_redraw(input_view_t* view, const char* buffer,
 
     screen_row = cursor_line - first;
     if (screen_row >= 0 && screen_row < HEIGHT)
-        term_draw_cell_mode(cursor_pos, screen_row, '_', TERM_COLOR_WHITE);
+        terminal_cursor_at(cursor_pos, screen_row);
 
     /* Keep the global column plausible for callers that print immediately. */
     cursor_col = cursor_pos;
@@ -318,7 +319,7 @@ static void input_delete_at(char* buffer, int* length, int* cursor)
     buffer[*length] = '\0';
 }
 
-void read_line(char* buffer, int max)
+static void read_line_edit(char* buffer, int max)
 {
     if (gui_term_capture)
     {
@@ -395,13 +396,32 @@ void read_line(char* buffer, int max)
     {
         int key = keyboard_getkey();
 
-        if (console_passage_hotkey_enabled && key == KEY_F7 &&
-            (keyboard_get_last_event_modifiers() &
-             (KEY_MOD_LSHIFT | KEY_MOD_RSHIFT)))
+        int god = godkeys_kind(key, keyboard_get_last_event_modifiers());
+
+        if (god == GODKEY_WORDS)
         {
+            /* F7 / Alt+7: insert random words at the cursor */
+            char words[96];
+            int room = max - 1 - length;
+            int n = 0;
+
+            godkeys_phrase(words, room + 1 < (int)sizeof(words) ? room + 1
+                                                             : (int)sizeof(words));
+            while (words[n]) n++;
+            if (n > 0)
+            {
+                input_insert(buffer, max, &length, &cursor, words, n);
+                input_redraw(&view, buffer, length, cursor);
+            }
+            continue;
+        }
+
+        if (god == GODKEY_SONG && console_passage_hotkey_enabled)
+        {
+            /* Shift+F7 / Alt+8: the song; the typed line is kept */
             buffer[length] = '\0';
             putchar_os('\n');
-            nw_god_bible_passage();
+            godkeys_song();
             set_color(prompt_color);
             print_shell_p();
             input_view_begin(&view);
@@ -536,4 +556,12 @@ void read_line(char* buffer, int max)
             }
         }
     }
+}
+
+/* The text cursor blinks only while a line is being typed. */
+void read_line(char* buffer, int max)
+{
+    cursor_input_begin();
+    read_line_edit(buffer, max);
+    cursor_input_end();
 }

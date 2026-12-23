@@ -14,7 +14,7 @@ void terminal_draw_cursor(void)
     if (!fb_is_available() || view_offset != 0 || cursor_col < 0 || cursor_col >= WIDTH)
         return;
 
-    term_draw_cell_mode(cursor_col, terminal_cursor_row(), '_', TERM_COLOR_WHITE);
+    terminal_cursor_at(cursor_col, terminal_cursor_row());
 }
 
 void terminal_prepare_output(void)
@@ -74,7 +74,7 @@ void render_view(void)
     {
         int cy = shown - 1;
         if (cy >= 0 && cy < HEIGHT && cursor_col < WIDTH)
-            term_draw_cell_mode(cursor_col, cy, '_', TERM_COLOR_WHITE);
+            terminal_cursor_at(cursor_col, cy);
     }
 
     terminal_display_initialized = 1;

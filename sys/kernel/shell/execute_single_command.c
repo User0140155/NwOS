@@ -1,4 +1,5 @@
 #include "nwos_internal.h"
+#include "../fb.h"
 
 typedef struct
 {
@@ -15,9 +16,54 @@ typedef struct
 
 static void cmd_help(void);
 static void cmd_talons(void);
+void cmd_mv(const char* args);
+void cmd_cp(const char* args);
+
+/* Applications written in HolyC: /sys/nwsys/apps/bin/*.nwo.
+   The current directory stays the caller's, so file names work as typed. */
+void nwo_run_app(const char* filename, int argc, const char* const* argv);
+
+static void hc_app(const char* path, const char* args)
+{
+    static char arg[128];
+    const char* argv[1];
+    int n = 0;
+
+    while (args && *args == ' ') args++;
+    while (args && args[n] && n < (int)sizeof(arg) - 1) { arg[n] = args[n]; n++; }
+    while (n > 0 && arg[n - 1] == ' ') n--;
+    arg[n] = '\0';
+    argv[0] = arg;
+    nwo_run_app(path, n ? 1 : 0, argv);
+}
+#define HC_APP(n) "/sys/nwsys/apps/bin/" n
+static void cmd_disasm(const char* a) { hc_app(HC_APP("Disasm.nwo"), a); }
+static void cmd_wc(const char* a)     { hc_app(HC_APP("Wc.nwo"), a); }
+static void cmd_calc(void)            { hc_app(HC_APP("Calc.nwo"), ""); }
+static void cmd_clock(void)           { hc_app(HC_APP("Clock.nwo"), ""); }
+static void cmd_varoom(void)          { run_nwo_from_dir("/sys/nwsys/games/bin", "Varoom.nwo"); }
+
+/* mouse -cursor = true|false */
+static void cmd_mouse(const char* args)
+{
+    const char* p = args ? args : "";
+    const char* k = "-cursor";
+
+    while (*p == ' ') p++;
+    while (*k && *p == *k) { p++; k++; }
+    if (!*k) {
+        while (*p == ' ' || *p == '=') p++;
+        if (strcmp(p, "true") == 0 || strcmp(p, "1") == 0) { cursor_set_mouse(1); return; }
+        if (strcmp(p, "false") == 0 || strcmp(p, "0") == 0) { cursor_set_mouse(0); return; }
+    }
+    print("Usage: mouse -cursor = true|false   (now: ");
+    print(fb_mouse_visible() ? "true" : "false");
+    print(")\n");
+}
 
 /* Games written in HolyC: /sys/nwsys/games/bin/*.nwo */
 static void hc_game(const char* nwo) { run_nwo_from_dir("/sys/nwsys/games/bin", nwo); }
+static void cmd_paint(void) { run_nwo_from_dir("/sys/nwsys/bin", "Paint.nwo"); }
 static void cmd_g_guess(void)   { hc_game("Guess.nwo"); }
 static void cmd_g_guessh(void)  { hc_game("GuessHard.nwo"); }
 static void cmd_g_coin(void)    { hc_game("Coin.nwo"); }
@@ -36,8 +82,13 @@ static const Command commands[] =
     CMD    ("about",        cmd_about,       "about  - OS information"),
     CMD    ("nwfetch",      nwfetch,         "nwfetch - system info"),
     CMD    ("games",        games_menu,      "games  - list games"),
+    CMD_ARG("mouse",       cmd_mouse,       "mouse -cursor = true|false - show the mouse pointer"),
     CMD    ("Talons",       cmd_talons,       "Talons - fly and catch fish"),
     CMD    ("talons",       cmd_talons,       0),
+    CMD    ("Paint",        cmd_paint,        "Paint  - draw and save PNG/JPG images"),
+    CMD    ("paint",        cmd_paint,        0),
+    CMD_ARG("mv",           cmd_mv,           "mv <src> <dst> - move or rename"),
+    CMD_ARG("cp",           cmd_cp,           "cp <src> <dst> - copy files and folders"),
     CMD    ("calc",         run_calc,        "calc   - Calculator"),
     CMD    ("color",        t_colorsetter,   "color  - change color"),
     CMD    ("format",       cmd_format,       "format  - erase all files"),
@@ -69,6 +120,11 @@ static const Command commands[] =
     CMD_ARG("python",       python_command,  "python [file.py] [args...] - Python 3 runtime (REPL without a file)"),
     CMD_ARG("python3",      python_command,  "python3 [file.py] [args...] - alias for python"),
     CMD    ("apps",         apps_list,       "apps - List of apps"),
+    CMD    ("Varoom",       cmd_varoom,       "Varoom - desert racing in 3D"),
+    CMD_ARG("disasm",       cmd_disasm,       "disasm <file> - disassemble NWO bytecode or x86-64"),
+    CMD_ARG("wc",           cmd_wc,           "wc <file> - count lines, words and bytes"),
+    CMD    ("gcalc",        cmd_calc,         "gcalc - calculator with buttons"),
+    CMD    ("clock",        cmd_clock,        "clock - analog clock"),
     CMD    ("generate num", generate_num,    "generate num - generate num"),
     CMD_ARG("hexview",      app_hexview,     "hexview <file> - hex byte map"),
     CMD_ARG("hexedit",      app_hexedit,     "hexedit <file> - edit bytes as hex/ASCII (4096 bytes)"),

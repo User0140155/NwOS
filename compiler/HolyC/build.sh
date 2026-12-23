@@ -12,7 +12,7 @@ fi
 
 echo "[HolyC] Building host compiler..."
 clang -std=c11 -O2 -Wall -Wextra -I"$ROOT" \
-  "$ROOT/main.c" "$ROOT/holyc.c" \
+  "$ROOT/main.c" "$ROOT/holyc.c" "$ROOT/hcpp.c" \
   -fuse-ld=lld \
   -o "$OUT/holyc"
 

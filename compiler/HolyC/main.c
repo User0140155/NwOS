@@ -2,12 +2,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include "holyc.h"
+#include "hcpp.h"
 
 static void usage(void)
 {
     printf("HolyC compiler for NwOS (subset) -> .nwo\n");
     printf("Usage:\n");
-    printf("  holyc [--native] <input.HC> [-o <output.nwo>]\n");
+    printf("  holyc [--native] <input.HC> [more.HC ...] [-o <output.nwo>]\n");
 }
 
 static int has_suffix_ci(const char* s, const char* suf)
@@ -24,26 +25,22 @@ static int has_suffix_ci(const char* s, const char* suf)
     return 1;
 }
 
-static char* read_file(const char* path, unsigned int* out_size)
+static int read_source(const char* path, char* buf, unsigned int cap, unsigned int* len)
 {
     FILE* f = fopen(path, "rb");
-    if (!f) return NULL;
-    fseek(f,0,SEEK_END);
-    long sz = ftell(f);
-    if (sz < 0) { fclose(f); return NULL; }
-    fseek(f,0,SEEK_SET);
-    char* buf = (char*)malloc((size_t)sz + 1);
-    if (!buf) { fclose(f); return NULL; }
-    size_t rd = fread(buf,1,(size_t)sz,f);
+    if (!f) return 0;
+    size_t rd = fread(buf,1,cap,f);
+    if (rd == cap && fgetc(f) != EOF) rd = cap + 1;   /* too large */
     fclose(f);
-    buf[rd] = '\0';
-    if (out_size) *out_size = (unsigned int)rd;
-    return buf;
+    *len = (unsigned int)rd;
+    return 1;
 }
 
 int main(int argc, char** argv)
 {
     const char* in = NULL;
+    const char* inputs[16];
+    int count = 0;
     const char* out = NULL;
     char defout[512];
 
@@ -53,8 +50,8 @@ int main(int argc, char** argv)
         else if (strcmp(argv[i],"--native")==0 || strcmp(argv[i],"-native")==0) { native = 1; }
         else if (strcmp(argv[i],"--help")==0 || strcmp(argv[i],"-h")==0) { usage(); return 0; }
         else if (argv[i][0]=='-') { fprintf(stderr,"Unknown option: %s\n", argv[i]); return 1; }
-        else if (!in) in = argv[i];
-        else { fprintf(stderr,"Unexpected arg: %s\n", argv[i]); return 1; }
+        else if (count < 16) { inputs[count++] = argv[i]; in = inputs[0]; }
+        else { fprintf(stderr,"Too many input files\n"); return 1; }
     }
 
     if (!in) { usage(); return 1; }
@@ -71,12 +68,16 @@ int main(int argc, char** argv)
         out = defout;
     }
 
+    static char src[262144];
     unsigned int src_size = 0;
-    char* src = read_file(in, &src_size);
-    if (!src) { fprintf(stderr,"HolyC: cannot read '%s'\n", in); return 1; }
+    if (!hcpp_run(inputs, count, read_source, src, sizeof(src), &src_size)) {
+        fprintf(stderr,"HolyC: %s\n", hcpp_error());
+        return 1;
+    }
+    holyc_set_filename(in);
 
     unsigned char* nwo = (unsigned char*)malloc(1024*1024);
-    if (!nwo) { fprintf(stderr,"HolyC: out of memory\n"); free(src); return 1; }
+    if (!nwo) { fprintf(stderr,"HolyC: out of memory\n"); return 1; }
     unsigned int nwo_size = 0;
 
 
@@ -85,7 +86,6 @@ int main(int argc, char** argv)
     int ok = native
         ? holyc_compile_native_source(src, src_size, nwo, 1024*1024, &nwo_size)
         : holyc_compile_source(src, src_size, nwo, 1024*1024, &nwo_size);
-    free(src);
 
     if (!ok) {
         const char* err = holyc_last_error();

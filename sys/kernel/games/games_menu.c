@@ -37,6 +37,7 @@ void games_menu(void)
         menu_line("  [12] Snake");
         menu_line("  [13] Guess Hard");
         menu_line("  [14] Talons (flight game)");
+        menu_line("  [15] Varoom (racing)");
         menu_border();
         menu_line("  [0]  Back to Shell");
         menu_border();
@@ -120,6 +121,12 @@ void games_menu(void)
         {
             clear();
             run_nwo_from_dir(NWSYS_GAMES_BIN, "Talons.nwo");
+            clear();
+        }
+        else if (strcmp(choice, "15") == 0)
+        {
+            clear();
+            run_nwo_from_dir(NWSYS_GAMES_BIN, "Varoom.nwo");
             clear();
         }
         else

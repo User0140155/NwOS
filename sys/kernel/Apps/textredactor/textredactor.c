@@ -1,4 +1,6 @@
 #include "textredactor.h"
+#include "../godkeys/godkeys.h"
+uint8_t keyboard_get_last_event_modifiers(void);
 #include "../../kernel.h"
 #include "../../../../drivers/keyboard.h"
 #include "../../memory/pmm.h"
@@ -914,6 +916,15 @@ void redactor(const char* filename)
         {
             structural_change = editor_newline();
             redraw_all = structural_change;
+        }
+        else if (godkeys_kind(key, keyboard_get_last_event_modifiers()) == GODKEY_WORDS)
+        {
+            /* F7 / Alt+7: random words */
+            char words[96];
+            int n;
+            godkeys_phrase(words, (int)sizeof(words));
+            for (n = 0; words[n]; n++)
+                if (!editor_insert_char(words[n])) break;
         }
         else if (key == KEY_TAB)
         {

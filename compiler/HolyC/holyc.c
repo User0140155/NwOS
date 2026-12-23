@@ -1,4 +1,6 @@
 #include "holyc.h"
+#include "hcpp.h"
+#include "g3d_ops.h"
 #include <stdarg.h>
 
 #if !defined(__STDC_HOSTED__) || __STDC_HOSTED__ == 0
@@ -184,9 +186,12 @@ static void hc_set_error(HCCompiler* c, const char* fmt, ...)
     }
     va_end(ap);
     unsigned p=0; c->err_msg[0]='\0';
-    hc_str_append(c->err_msg,sizeof(c->err_msg),&p, c->filename?c->filename:"<source>");
+    const char* err_file = c->filename?c->filename:"<source>";
+    int err_line = c->cur.line>0?c->cur.line:1;
+    { const char* mf; int ml; if (hcpp_map_line(err_line,&mf,&ml)) { err_file=mf; err_line=ml; } }
+    hc_str_append(c->err_msg,sizeof(c->err_msg),&p, err_file);
     hc_str_append(c->err_msg,sizeof(c->err_msg),&p, ":");
-    hc_append_uint(c->err_msg,sizeof(c->err_msg),&p, (unsigned)(c->cur.line>0?c->cur.line:1));
+    hc_append_uint(c->err_msg,sizeof(c->err_msg),&p, (unsigned)err_line);
     hc_str_append(c->err_msg,sizeof(c->err_msg),&p, ":");
     hc_append_uint(c->err_msg,sizeof(c->err_msg),&p, (unsigned)(c->cur.col>0?c->cur.col:1));
     hc_str_append(c->err_msg,sizeof(c->err_msg),&p, ": ");
@@ -666,9 +671,41 @@ static void hc_alias(char* name)
 
 /* Extra value-returning builtins built from existing VM opcodes.  Arguments
    are already on the stack.  Returns 1 if handled (a value was pushed). */
+static void hc_emit_window_loop(HCCompiler* c);
+static void hc_parse_button(HCCompiler* c);
+static void hc_parse_expression(HCCompiler* c);
+
 static int hc_emit_extra_builtin(HCCompiler* c, const char* name, int argc)
 {
     if (hc_find_func(c,name) >= 0) return 0;   /* user function wins */
+    {
+        static const struct { const char* name; unsigned char argc, sub; } g3d[] = {
+            {"MeshBegin",0,G3D_MESH_BEGIN}, {"MeshEnd",0,G3D_MESH_END},
+            {"Tri3D",10,G3D_TRI},           {"Camera3D",6,G3D_CAMERA},
+            {"Clear3D",1,G3D_CLEAR},        {"DrawMesh",0,G3D_DRAW_MESH},
+            {"Show3D",0,G3D_SHOW},           {"CloseWindow",0,G3D_CLOSE},
+            {"KeyDown",1,G3D_KEYDOWN},       {"Rotate3D",3,G3D_ROTATE},
+            {"Forward3D",1,G3D_FORWARD},     {"MouseCursor",1,G3D_MOUSE},       {"GrWidth",0,G3D_WIDTH},
+            {"GrHeight",0,G3D_HEIGHT},
+            {"ArgCount",0,G3D_ARGC},         {"ArgStr",1,G3D_ARGSTR},
+            {"FOpen",1,G3D_FOPEN},           {"FByte",1,G3D_FBYTE},
+        };
+        for (unsigned i=0;i<sizeof(g3d)/sizeof(g3d[0]);i++) {
+            if (strcmp(name,g3d[i].name)!=0) continue;
+            if (g3d[i].sub==G3D_CAMERA && argc==3) {    /* position only */
+                hc_emit_byte(c, OP_GFX3D);
+                hc_emit_byte(c, G3D_CAMERA_AT);
+                hc_emit_int(c, 0);
+                return 1;
+            }
+            if (argc!=g3d[i].argc) { hc_set_error(c,"%s: expected %d arguments",name,(int)g3d[i].argc); return 1; }
+            hc_emit_byte(c, OP_GFX3D);
+            hc_emit_byte(c, g3d[i].sub);
+            if (g3d[i].sub < G3D_KEYDOWN)
+                hc_emit_int(c, 0);      /* every builtin leaves a value */
+            return 1;
+        }
+    }
     if (argc==0) {
         if (strcmp(name,"Uptime")==0)       { hc_emit_byte(c, OP_UPTIME_SEC);  return 1; }
         if (strcmp(name,"Hour")==0)         { hc_emit_byte(c, OP_TIME_HOUR);   return 1; }
@@ -687,9 +724,16 @@ static int hc_emit_extra_builtin(HCCompiler* c, const char* name, int argc)
         if (strcmp(name,"TextColor")==0)    { hc_emit_byte(c, OP_COLOR); hc_emit_int(c,0); return 1; }
         if (strcmp(name,"Sqr")==0)          { /* x*x without a dup opcode: not available */ return 0; }
     }
+    if (argc==5) {
+        /* the opcode itself leaves the result (1 = saved) */
+        if (strcmp(name,"GrSavePNG")==0)    { hc_emit_byte(c, 0xF9); return 1; }
+        if (strcmp(name,"GrSaveJPG")==0)    { hc_emit_byte(c, 0xFA); return 1; }
+    }
     return 0;
 }
 
+/* Print("fmt %d %s %c %%\n", args...) - TempleOS style, compile-time format.
+   The current token must be the format string literal. */
 static void hc_parse_print_format(HCCompiler* c)
 {
     char str[HC_MAX_STR]; char buf[HC_MAX_STR]; int bi=0;
@@ -707,6 +751,7 @@ static void hc_parse_print_format(HCCompiler* c)
                 if (bi>0) { hc_emit_string(c,buf); hc_emit_byte(c,OP_OUT); bi=0; }
                 if (!hc_accept(c, HC_TOK_COMMA)) { hc_set_error(c,"Print: missing argument for %%%s", "format"); return; }
                 hc_parse_expression(c);
+                if (*q=='c') { hc_emit_byte(c, OP_GFX3D); hc_emit_byte(c, G3D_CHR); }
                 hc_emit_byte(c, OP_OUT);
                 p=q; continue;
             }
@@ -818,8 +863,8 @@ static void hc_parse_primary(HCCompiler* c)
             if (strcmp(name,"GrGradient")==0 && argc==6) { hc_emit_byte(c, OP_GRADIENT); hc_emit_int(c,0); return; }
             if (strcmp(name,"GrInt")==0 && argc==4) { hc_emit_byte(c, OP_DRAW_INT); hc_emit_int(c,0); return; }
             if (strcmp(name,"Flush")==0 && argc==0) { hc_emit_byte(c, OP_FLUSH); hc_emit_int(c,0); return; }
-            if (strcmp(name,"WindowLoop")==0 && argc==0) { hc_emit_byte(c, OP_WINDOW_LOOP); hc_emit_int(c,0); return; }
-            if (strcmp(name,"PutChar")==0 && argc==1) { hc_emit_byte(c, OP_OUT); hc_emit_int(c,0); return; }
+            if (strcmp(name,"WindowLoop")==0 && argc==0) { hc_emit_window_loop(c); hc_emit_int(c,0); return; }
+            if (strcmp(name,"PutChar")==0 && argc==1) { hc_emit_byte(c, OP_GFX3D); hc_emit_byte(c, G3D_CHR); hc_emit_byte(c, OP_OUT); hc_emit_int(c,0); return; }
             if (strcmp(name,"PutStr")==0 && argc==1) { hc_emit_byte(c, OP_OUT); hc_emit_int(c,0); return; }
             if (strcmp(name,"Print")==0) { for(int i=0;i<argc;i++) hc_emit_byte(c, OP_POP); hc_emit_int(c,0); return; }
 
@@ -1177,6 +1222,11 @@ static void hc_parse_statement(HCCompiler* c)
         if (hc_accept(c, HC_TOK_MINUSMINUS)) { hc_emit_slot_load(c,name); hc_emit_int(c,1); hc_emit_byte(c,OP_SUB); hc_emit_slot_store(c,name); hc_expect(c,HC_TOK_SEMI,"';'"); return; }
         if (hc_accept(c, HC_TOK_LPAREN)) {
             if (hc_find_func(c,name) < 0) hc_alias(name);
+            if (strcmp(name,"GrButton")==0 && hc_find_func(c,name) < 0) {
+                hc_parse_button(c);
+                hc_expect(c, HC_TOK_SEMI,"';'");
+                return;
+            }
             if (strcmp(name,"Print")==0 && hc_check(c, HC_TOK_STRING)) {
                 hc_parse_print_format(c);
                 hc_expect(c, HC_TOK_RPAREN, "')'");
@@ -1238,8 +1288,8 @@ static void hc_parse_statement(HCCompiler* c)
             if (strcmp(name,"GrGradient")==0 && argc==6) { hc_emit_byte(c, OP_GRADIENT); hc_expect(c, HC_TOK_SEMI,"';'"); return; }
             if (strcmp(name,"GrInt")==0 && argc==4) { hc_emit_byte(c, OP_DRAW_INT); hc_expect(c, HC_TOK_SEMI,"';'"); return; }
             if (strcmp(name,"Flush")==0 && argc==0) { hc_emit_byte(c, OP_FLUSH); hc_expect(c, HC_TOK_SEMI,"';'"); return; }
-            if (strcmp(name,"WindowLoop")==0 && argc==0) { hc_emit_byte(c, OP_WINDOW_LOOP); hc_expect(c, HC_TOK_SEMI,"';'"); return; }
-            if (strcmp(name,"PutChar")==0 && argc==1) { hc_emit_byte(c, OP_OUT); hc_expect(c, HC_TOK_SEMI,"';'"); return; }
+            if (strcmp(name,"WindowLoop")==0 && argc==0) { hc_emit_window_loop(c); hc_expect(c, HC_TOK_SEMI,"';'"); return; }
+            if (strcmp(name,"PutChar")==0 && argc==1) { hc_emit_byte(c, OP_GFX3D); hc_emit_byte(c, G3D_CHR); hc_emit_byte(c, OP_OUT); hc_expect(c, HC_TOK_SEMI,"';'"); return; }
             if (strcmp(name,"PutStr")==0 && argc==1) { hc_emit_byte(c, OP_OUT); hc_expect(c, HC_TOK_SEMI,"';'"); return; }
             if (strcmp(name,"Print")==0) { for(int i=0;i<argc;i++) hc_emit_byte(c, OP_POP); hc_expect(c, HC_TOK_SEMI,"';'"); return; }
             if ((strcmp(name,"Hlt")==0) && argc==0) { hc_emit_byte(c, OP_ASM_HLT); hc_expect(c, HC_TOK_SEMI,"';'"); return; }
@@ -1283,11 +1333,12 @@ static void hc_parse_statement(HCCompiler* c)
 
         if (hc_check(c, HC_TOK_SEMI)) {
             if (hc_find_func(c,name) < 0) hc_alias(name);
-            if (strcmp(name,"Yield")==0 || strcmp(name,"PrintTime")==0) {
+            if (strcmp(name,"Yield")==0 || strcmp(name,"PrintTime")==0 || strcmp(name,"CloseWindow")==0 ||
+                strcmp(name,"MeshBegin")==0 || strcmp(name,"MeshEnd")==0 || strcmp(name,"DrawMesh")==0 || strcmp(name,"Show3D")==0) {
                 hc_emit_extra_builtin(c, name, 0); hc_emit_byte(c, OP_POP); hc_expect(c, HC_TOK_SEMI,"';'"); return;
             }
             if (strcmp(name,"Hlt")==0) { hc_emit_byte(c, OP_ASM_HLT); hc_expect(c, HC_TOK_SEMI,"';'"); return; }
-            if (strcmp(name,"WindowLoop")==0) { hc_emit_byte(c, OP_WINDOW_LOOP); hc_expect(c, HC_TOK_SEMI,"';'"); return; }
+            if (strcmp(name,"WindowLoop")==0) { hc_emit_window_loop(c); hc_expect(c, HC_TOK_SEMI,"';'"); return; }
             if (strcmp(name,"Ringzero")==0 || strcmp(name,"Ring0")==0) { hc_expect(c, HC_TOK_SEMI,"';'"); return; }
             if (strcmp(name,"Cls")==0) { hc_emit_byte(c, OP_CLEAR); hc_expect(c, HC_TOK_SEMI,"';'"); return; }
             if (strcmp(name,"Flush")==0) { hc_emit_byte(c, OP_FLUSH); hc_expect(c, HC_TOK_SEMI,"';'"); return; }
@@ -1337,7 +1388,11 @@ static void hc_parse_function(HCCompiler* c, HCTokenType ret_tok)
 
     hc_expect(c, HC_TOK_LPAREN, "'('");
     fn->param_count = 0;
-    if (!hc_check(c, HC_TOK_RPAREN) && !hc_check(c, HC_TOK_KW_U0 )) {
+    /* "(void)" and "(U0)" mean "no parameters", as in C and TempleOS */
+    if (hc_check(c, HC_TOK_KW_U0) ||
+        (!hc_check(c, HC_TOK_RPAREN) && strcmp(c->cur.text, "void") == 0))
+        hc_advance(c);
+    if (!hc_check(c, HC_TOK_RPAREN)) {
 
         while (!c->error && !hc_check(c, HC_TOK_RPAREN) && !hc_check(c, HC_TOK_EOF)) {
             if (hc_check(c, HC_TOK_ELLIPSIS)) { hc_advance(c);  break; }
@@ -1423,6 +1478,86 @@ static void hc_parse_function(HCCompiler* c, HCTokenType ret_tok)
    are first bound at depth > 0 are shadowed and wiped when that function
    returns, so globals must be bound at depth 0: the wrapper declares them all,
    runs the global initializers, then calls the user's main(). */
+/* WindowLoop is a call to __winloop, generated last because only then are
+   all GrButton sites known. */
+static void hc_emit_window_loop(HCCompiler* c)
+{
+    int fi = hc_add_func(c, "__winloop", 1);
+    hc_emit_call(c, fi, 0);
+    hc_emit_byte(c, OP_POP);
+}
+
+static void hc_emit_gfx(HCCompiler* c, unsigned char sub)
+{
+    hc_emit_byte(c, OP_GFX3D);
+    hc_emit_byte(c, sub);
+}
+
+static void hc_emit_winloop_func(HCCompiler* c)
+{
+    int fi = hc_find_func(c, "__winloop");
+    static const char name[] = "__winloop";
+    if (fi < 0) return;
+    c->funcs[fi].emit_idx = c->emit_count++;
+    hc_emit_byte(c, OP_FUNC_BEGIN);
+    hc_emit_u32(c, (unsigned int)c->funcs[fi].emit_idx);
+    hc_emit_byte(c, sizeof(name)-1);
+    for (unsigned i=0;i<sizeof(name)-1;i++) hc_emit_byte(c, (unsigned char)name[i]);
+    hc_emit_byte(c, 0); hc_emit_byte(c, 0);
+    if (c->button_count == 0) {
+        hc_emit_byte(c, OP_WINDOW_LOOP);
+    } else {
+        unsigned int top = c->code_size;
+        hc_emit_gfx(c, G3D_BTN_WAIT);
+        unsigned int done = hc_emit_jump(c, OP_JUMP_IF_ZERO);
+        for (int i=0;i<c->button_count;i++) {
+            hc_emit_int(c, i);
+            hc_emit_gfx(c, G3D_BTN_TAKE);
+            unsigned int next = hc_emit_jump(c, OP_JUMP_IF_ZERO);
+            hc_emit_call(c, c->button_func[i], 0);
+            hc_emit_byte(c, OP_POP);
+            hc_patch_u32(c, next, c->code_size);
+        }
+        hc_emit_byte(c, OP_JUMP); hc_emit_u32(c, top);
+        hc_patch_u32(c, done, c->code_size);
+    }
+    hc_emit_byte(c, OP_RETURN_VOID);
+    hc_emit_byte(c, OP_FUNC_END);
+}
+
+/* GrButton(x, y, width, height, Function, color [, "label"]);
+   the "(" has been consumed. */
+static void hc_parse_button(HCCompiler* c)
+{
+    char fname[HC_MAX_NAME];
+    int i, site, fi;
+
+    for (i=0;i<4;i++) {
+        hc_parse_expression(c);
+        hc_expect(c, HC_TOK_COMMA, "','");
+    }
+    if (!hc_check(c, HC_TOK_IDENT)) { hc_set_error(c, "GrButton: 5th argument must be a function name"); return; }
+    strncpy(fname, c->cur.text, HC_MAX_NAME-1); fname[HC_MAX_NAME-1]='\0';
+    hc_advance(c);
+    fi = hc_find_func(c, fname);
+    if (fi < 0) fi = hc_add_func(c, fname, 1);
+    hc_expect(c, HC_TOK_COMMA, "','");
+    hc_parse_expression(c);                         /* color */
+    if (hc_accept(c, HC_TOK_COMMA)) hc_parse_expression(c);   /* label */
+    else hc_emit_string(c, "");
+    hc_expect(c, HC_TOK_RPAREN, "')'");
+
+    if (c->button_count >= HC_MAX_BUTTONS) { hc_set_error(c, "too many GrButton calls (max 32)"); return; }
+    site = c->button_count++;
+    c->button_func[site] = fi;
+    hc_emit_int(c, site);
+    hc_emit_gfx(c, G3D_BUTTON);
+    unsigned int skip = hc_emit_jump(c, OP_JUMP_IF_ZERO);
+    hc_emit_call(c, fi, 0);
+    hc_emit_byte(c, OP_POP);
+    hc_patch_u32(c, skip, c->code_size);
+}
+
 static void hc_emit_main_wrapper(HCCompiler* c, int user_main)
 {
     int idx = c->emit_count++;
@@ -1795,7 +1930,9 @@ int holyc_compile_source(const char* source, unsigned int source_size,
     if (out_size) *out_size = 0;
     g_hc_err[0] = '\0';
 
-    HCCompiler c;
+    /* static: ~260 KB, far larger than the 128 KB kernel stack (overflow
+       rebooted the machine). The compiler is not reentrant. */
+    static HCCompiler c;
     memset(&c, 0, sizeof(c));
     c.filename = g_hc_filename ? g_hc_filename : "<source>";
     c.out = out_buf;
@@ -1820,6 +1957,7 @@ int holyc_compile_source(const char* source, unsigned int source_size,
     c.emit_count = 0;
     c.callfix_count = 0;
     c.gslot_count = 0;
+    c.button_count = 0;
     c.ginit_count = 0;
     c.sym_count = 0;
     c.fixup_count = 0;
@@ -1868,6 +2006,7 @@ int holyc_compile_source(const char* source, unsigned int source_size,
 #endif
         return 0;
     }
+    hc_emit_winloop_func(&c);
     hc_emit_main_wrapper(&c, c.main_func);
     hc_resolve_calls(&c);
     if (!c.error) hc_process_fixups(&c);

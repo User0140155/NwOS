@@ -55,9 +55,14 @@ void fb_backbuffer_begin(void);
 void fb_backbuffer_end(void);
 void fb_present(void);
 void fb_draw_cursor(int x, int y);
+void fb_hide_cursor(void);
+void fb_set_mouse_visible(int visible);
+void fb_set_program_mouse(int visible);
+int fb_mouse_visible(void);
 int  fb_subsurface_begin(int x, int y, int w, int h);
 void fb_subsurface_present(void);
 void fb_subsurface_end(void);
 unsigned long long fb_get_present_us(void);
+int fb_read_rgb(int x, int y, unsigned int w, unsigned int h, uint8_t* rgb);
 
 #endif

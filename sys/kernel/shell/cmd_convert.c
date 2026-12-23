@@ -1,16 +1,5 @@
 #include "nwos_internal.h"
 
-/*
- * convert -output -iso|-img <input...> -o <output> [-size N] [-info]
- *
- * -output is the mode flag and -o separates the inputs from the output path.
- * A single directory input becomes the image root; with several inputs each
- * one keeps its own name.  -size accepts BY/K/M/G/T/P units and is treated as
- * a minimum: the image grows automatically when the content does not fit.
- * -img writes the same raw ISO9660 image as -iso (mountable with `mount -o
- * loop` on Linux); the extension is simply preserved for the caller.
- */
-
 #define CONVERT_MAX_INPUTS 32
 #define CONVERT_PATH_MAX   256
 

@@ -92,6 +92,7 @@ static uint8_t ps2_set2_extended;
 static volatile int ps2_seen_data;
 static volatile int ps2_init_responded;
 static uint8_t usb_previous_keys[6];
+static uint8_t ps2_held[KEY_DELETE + 1];   /* indexed by key code */
 static uint8_t usb_caps_lock_state;
 static uint8_t usb_num_lock_state;
 
@@ -478,6 +479,49 @@ static int ps2_is_response_byte(uint8_t byte)
     return byte == 0xFAu || byte == 0xFEu ||
            byte == 0xFCu || byte == 0xFDu;
 }
+/* Remember press/release of the keys games care about. */
+static void ps2_track(uint8_t code, int extended, int released)
+{
+    int key = KEY_NONE;
+
+    switch (code) {
+    case 0x48: key = extended ? KEY_UP : KEY_NUMPAD_8; break;
+    case 0x50: key = extended ? KEY_DOWN : KEY_NUMPAD_2; break;
+    case 0x4B: key = extended ? KEY_LEFT : KEY_NUMPAD_4; break;
+    case 0x4D: key = extended ? KEY_RIGHT : KEY_NUMPAD_6; break;
+    case 0x1C: key = KEY_ENTER; break;
+    case 0x01: key = KEY_ESC; break;
+    default:
+        if (!extended && code < 128u) key = (int)ps2_normal_map[code];
+        break;
+    }
+    if (key > 0 && key <= KEY_DELETE) ps2_held[key] = (uint8_t)!released;
+}
+
+int keyboard_key_down(int key)
+{
+    unsigned int usage = 0;
+
+    if (key >= 'A' && key <= 'Z') key += 'a' - 'A';
+    if (key <= 0 || key > KEY_DELETE) return 0;
+    if (ps2_held[key]) return 1;
+
+    if (key >= 'a' && key <= 'z') usage = 0x04u + (unsigned int)(key - 'a');
+    else if (key >= '1' && key <= '9') usage = 0x1Eu + (unsigned int)(key - '1');
+    else if (key == '0') usage = 0x27u;
+    else if (key == ' ') usage = 0x2Cu;
+    else if (key == KEY_ENTER) usage = 0x28u;
+    else if (key == KEY_ESC) usage = 0x29u;
+    else if (key == KEY_RIGHT) usage = 0x4Fu;
+    else if (key == KEY_LEFT) usage = 0x50u;
+    else if (key == KEY_DOWN) usage = 0x51u;
+    else if (key == KEY_UP) usage = 0x52u;
+    if (!usage) return 0;
+    for (unsigned int i = 0; i < 6u; ++i)
+        if (usb_previous_keys[i] == usage) return 1;
+    return 0;
+}
+
 static int ps2_decode(uint8_t scancode)
 {
     uint8_t code;
@@ -492,6 +536,7 @@ static int ps2_decode(uint8_t scancode)
     if (scancode == 0xE0u) { ps2_extended = 1; return KEY_NONE; }
     released = (scancode & 0x80u) != 0;
     code = scancode & 0x7Fu;
+    ps2_track(code, ps2_extended, released);
     if (ps2_extended) {
         ps2_extended = 0;
         if (code == 0x1D) { set_modifier(KEY_MOD_RCTRL, !released); return KEY_NONE; }
@@ -817,6 +862,10 @@ void keyboard_init(void)
 }
 
 
+#ifndef KEYBOARD_UNIT_TEST
+void cursor_service(void);
+#endif
+
 int keyboard_pollkey(void) {
     int key;
     uint8_t event_modifiers=0;
@@ -837,6 +886,7 @@ int keyboard_pollkey(void) {
 
 #ifndef KEYBOARD_UNIT_TEST
     audio_player_service();
+    cursor_service();
     if (key != KEY_NONE && audio_player_handle_key(key, event_modifiers))
         return KEY_NONE;
     if ((key=='r'||key=='R') && (event_modifiers&(KEY_MOD_LALT|KEY_MOD_RALT)))
@@ -859,6 +909,9 @@ void keyboard_poll_hw(void)
 #endif
         keyboard_irq_restore(flags);
     }
+#ifndef KEYBOARD_UNIT_TEST
+    cursor_service();       /* keep the mouse pointer moving in programs */
+#endif
 }
 
 extern int gui_term_capture;

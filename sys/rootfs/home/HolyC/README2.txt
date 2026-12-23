@@ -147,9 +147,9 @@ Ported: Guess, GuessHard, Rps, Coin, Dice, HigherLower, MathQuiz, TicTacToe,
 Slots and Talons. They start from the "games" menu; Talons also from the shell:
   Talons
 
-Talons controls: Up/Down altitude, Left/Right turn, Enter start/restart,
-Esc exit. Catch 10 fish by flying low (above ground < 25) over them. Red tiles
-are ground higher than you - do not crash. Best time is kept during the run.
+Talons is a 3D flight game with a free camera: Up/Down pitch, Left/Right roll
+(you can fly upside down), A/D turn flat, Enter start/restart, Esc exit. Follow the river and catch 10 fish by
+swooping low (altitude < 110) over them. Do not hit the hills or the trees.
 
 Reading a number
 ----------------
@@ -189,7 +189,96 @@ VM facts worth knowing
 Current limits
 --------------
 - HolyC subset (not full TempleOS/HolyC)
-- No preprocessor/#include
+- No arrays yet
 - No classes/asm blocks/full pointer syntax
 - No full HolyC graphics API bindings yet (basic Gr* helpers available)
 - Simple heap for MAlloc/Free/Mem* (not raw hardware memory map)
+
+
+=== Several files, #include and #define ===
+
+  #include "talons/world.HC"     path is relative to the including file;
+                                 every file is included only once
+  #define SPEED 18               constant
+  #define SQ(x) ((x)*(x))        macro with parameters ('\' continues a line)
+  #undef, #ifdef, #ifndef, #if 0/1/NAME, #else, #endif
+
+  Several inputs can also be given at once (they are joined in order):
+      holyc lib.HC main.HC -o bin/app.nwo
+  Limits: 64 KiB per file, 256 KiB after expansion, 256 macros.
+  Errors are reported as file:line.
+
+=== 3D (CPU renderer, 640x360 stretched to the screen) ===
+
+  World: x, y on the ground, z is altitude. Angles in degrees, integers only.
+
+  MeshBegin;  ... Tri3D() calls ...  MeshEnd;
+        stores a static scene (up to 8192 triangles)
+  Tri3D(x0,y0,z0, x1,y1,z1, x2,y2,z2, color);
+        outside MeshBegin/MeshEnd it draws into the current frame at once
+        color 0xRRGGBB, add 0x1000000 for a speckled (leaf) surface
+  Camera3D(x, y, z, yaw, pitch, roll);
+  Clear3D(skycolor);      start a frame
+  DrawMesh;               draw the stored scene
+  Show3D;                 copy the 3D picture to the screen
+  Then draw text with GrPrint etc. and call Flush.
+
+  Frame:  Camera3D(...); Clear3D(0x66FFFF); DrawMesh; Show3D; Flush;
+
+Talons (holyc Talons.HC -o bin/Talons.nwo) is a complete example made of
+Talons.HC and the files in talons/.
+
+=== Buttons, held keys, screen size ===
+
+  GrButton(x, y, width, height, Function, 0xRRGGBB);
+  GrButton(x, y, width, height, Function, 0xRRGGBB, "label");
+        draws a button; Function (no parameters) is called when it is
+        clicked with the left mouse button.
+  Either finish with WindowLoop (it waits for clicks; Esc, Ctrl+C or
+  CloseWindow leave it):
+
+      U0 Hello() { GrPrint(100, 200, 0xFFFFFF, "Hello!"); }
+      U0 Quit()  { CloseWindow; }
+      U0 main()
+      {
+          GrButton(100, 100, 160, 40, Hello, 0xFFCC33, "Hello");
+          GrButton(280, 100, 160, 40, Quit,  0xCC3030, "Quit");
+          WindowLoop;
+      }
+      main;
+
+  or call GrButton again and again in your own loop (Flush after you change
+  the picture; flushing every time makes the mouse pointer blink).
+  Cls() removes all buttons. Up to 32 GrButton places, 64 buttons on screen.
+
+  KeyDown(k)   1 while the key is held (arrows 259..262, letters, digits, ' ')
+  GrWidth()  GrHeight()   screen size in pixels
+
+=== Free camera and pointers ===
+
+  Camera3D(x, y, z);       move the camera, keep its orientation
+  Rotate3D(pitch, roll, yaw);  turn it, in 1/16 degree: nose up, right wing
+                           down, flat turn to the left
+  Forward3D(0..2)          where it looks (x, y, z) * 1024
+  MouseCursor(0 / 1)       hide / show the mouse pointer while the program runs
+
+  Shell:  mouse -cursor = false      (true by default)
+  /etc/cursors/cursor.conf:  templeos_cursor=0 brings back the underscore
+
+Files and command line arguments
+  ArgCount()          number of arguments
+  ArgStr(i)           argument i as a string (0 is the first)
+  FOpen(path)         open a file for reading, returns its size or -1
+  FByte(offset)       byte at offset, -1 past the end
+  PutChar(c), %c      print a character by its code
+
+Functions may return strings. "(void)" and "(U0)" mean no parameters.
+Arrays such as U8 buf[64] are NOT supported yet.
+
+Applications (sources in /sys/nwsys/apps)
+  disasm <file>   wc <file>   gcalc   clock   Paint
+Games: Talons, Varoom (and the "games" menu)
+
+Keys in the console and editor
+  F7 or Alt+7         insert random words (kernel/words_data.h)
+  Shift+F7 or Alt+8   song (kernel/music_data.h), any key stops; console only

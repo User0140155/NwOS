@@ -1,5 +1,6 @@
 #include "nwos_internal.h"
 #include "../../compiler/HolyC/holyc.h"
+#include "../../compiler/HolyC/hcpp.h"
 
 static int hc_has_suffix(const char* name, const char* suffix)
 {
@@ -17,20 +18,54 @@ static int hc_has_suffix(const char* name, const char* suffix)
     return 1;
 }
 
+#define HC_MAX_INPUTS 16
+
+static int hc_read_source(const char* path, char* buf, unsigned int cap,
+                          unsigned int* len)
+{
+    unsigned int size = fs_get_file_size_path(path);
+    unsigned int got = 0;
+
+    if (!fs_read_binary_path(path, (unsigned char*)buf, cap, &got)) return 0;
+    *len = size > got ? size : got;
+    return 1;
+}
+
+/* Write next to the current folder: "bin/x.nwo" must not mean "/bin". */
+static int hc_write_output(const char* path, const unsigned char* data,
+                           unsigned int size)
+{
+    char dir[MAX_FILENAME];
+    int slash = -1, i, parent, ok;
+    uint16_t saved;
+
+    for (i = 0; path[i]; i++) if (path[i] == '/') slash = i;
+    if (slash < 0) return fs_write_binary(path, data, size);
+    for (i = 0; i < (slash ? slash : 1); i++) dir[i] = path[i];
+    dir[i] = '\0';
+    parent = fs_resolve_dir_path(dir);
+    if (parent < 0 || !path[slash + 1]) return 0;
+    saved = current_dir;
+    current_dir = (uint16_t)parent;
+    ok = fs_write_binary(path + slash + 1, data, size);
+    current_dir = saved;
+    return ok;
+}
+
 static void holyc_usage(void)
 {
-    print_error("Usage: holyc [--native] <file.HC> -o <file.nwo>\n");
+    print_error("Usage: holyc [--native] <file.HC> [more.HC ...] [-o <file.nwo>]\n");
 }
 
 void cmd_holyc(const char* args)
 {
-    char in_name[MAX_FILENAME];
+    static char in_names[HC_MAX_INPUTS][MAX_FILENAME];
+    const char* inputs[HC_MAX_INPUTS];
     char out_name[MAX_FILENAME];
-    const char* input = 0;
     const char* output = 0;
+    int count = 0;
     int pos = 0;
     char tok[MAX_FILENAME];
-    int got = 0;
 
     script_command_failed = 1;
     if (!args) args = "";
@@ -49,35 +84,40 @@ void cmd_holyc(const char* args)
         } else if (tok[0] == '-') {
             print_error("HolyC: unknown option.\n"); holyc_usage(); return;
         } else {
-            if (got) { print_error("HolyC: only one input file is supported for now.\n"); return; }
-            int i=0; while (tok[i] && i < MAX_FILENAME-1) { in_name[i]=tok[i]; i++; } in_name[i]='\0';
-            input = in_name;
-            got = 1;
+            if (count >= HC_MAX_INPUTS) { print_error("HolyC: too many input files.\n"); return; }
+            if (!hc_has_suffix(tok, ".hc")) { print_error("HolyC: input must be a .HC file.\n"); return; }
+            int i=0; while (tok[i] && i < MAX_FILENAME-1) { in_names[count][i]=tok[i]; i++; }
+            in_names[count][i]='\0';
+            inputs[count] = in_names[count];
+            count++;
         }
     }
 
-    if (!input || !output) { holyc_usage(); return; }
-    if (!hc_has_suffix(input, ".hc")) { print_error("HolyC: input must be a .HC file.\n"); return; }
+    if (count == 0) { holyc_usage(); return; }
+    if (!output) {
+        /* default: <first input>.nwo */
+        int n = 0;
+        while (inputs[0][n] && n < MAX_FILENAME-1) { out_name[n] = inputs[0][n]; n++; }
+        n -= 3;
+        const char* ext = ".nwo";
+        while (*ext && n < MAX_FILENAME-1) out_name[n++] = *ext++;
+        out_name[n] = '\0';
+        output = out_name;
+    }
     if (!hc_has_suffix(output, ".nwo")) { print_error("HolyC: output must be a .nwo file.\n"); return; }
 
     {
-        int index = fs_find(input);
-        unsigned int size;
-        static char source_buf[65536 + 1];
+        unsigned int size = 0;
+        static char source_buf[262144];
         static unsigned char nwo_buf[131072];
         unsigned int nwo_size = 0;
 
-        if (index < 0 || directory[index].type != FS_TYPE_FILE) {
-            print_error("HolyC: source file not found.\n"); return;
+        print("HolyC: compiling "); print(inputs[0]); print("...\n");
+        if (!hcpp_run(inputs, count, hc_read_source, source_buf, sizeof(source_buf), &size)) {
+            print_error("HolyC: "); print_error(hcpp_error()); print_error("\n");
+            return;
         }
-        size = directory[index].size;
-        if (size > 65536) { print_error("HolyC: source too large (max 64 KiB).\n"); return; }
-        if (!fs_read_text(input, source_buf, sizeof(source_buf))) {
-            print_error("HolyC: could not read source file.\n"); return;
-        }
-
-        print("HolyC: compiling "); print(input); print("...\n");
-        holyc_set_filename(input);
+        holyc_set_filename(inputs[0]);
         int ok = native
             ? holyc_compile_native_source(source_buf, size, nwo_buf, sizeof(nwo_buf), &nwo_size)
             : holyc_compile_source(source_buf, size, nwo_buf, sizeof(nwo_buf), &nwo_size);
@@ -89,7 +129,7 @@ void cmd_holyc(const char* args)
             return;
         }
         if (nwo_size == 0 || nwo_size > sizeof(nwo_buf)) { print_error("HolyC: invalid output.\n"); return; }
-        if (!fs_write_binary(output, nwo_buf, nwo_size)) {
+        if (!hc_write_output(output, nwo_buf, nwo_size)) {
             print_error("HolyC: could not write output file.\n"); return;
         }
         print_success("HolyC: created ");

@@ -1,5 +1,7 @@
 #include "nwo_vm.h"
+#include "fb.h"
 #include "image/img_decoder.h"
+#include "image/img_encoder.h"
 
 void print(const char* text);
 void print_int(int number);
@@ -92,6 +94,7 @@ void fb_draw_wallpaper(void);
 void fb_present(void);
 void fb_set_backbuffer_enabled(int enabled);
 void graphics_begin(void);
+extern int fb_graphics_mode;
 void sleep(unsigned int ms);
 unsigned int nwf_ram_mb(void);
 unsigned int nwf_disk_used_kb(void);
@@ -104,6 +107,14 @@ void port_outl(unsigned short port, unsigned int val);
 unsigned char port_inb(unsigned short port);
 unsigned short port_inw(unsigned short port);
 unsigned int port_inl(unsigned short port);
+int fs_write_binary_path(const char* path, const unsigned char* data,
+                         unsigned int size);
+
+/* Scratch buffers for GrSavePNG / GrSaveJPG (640x480 RGB + encoded output). */
+#define VM_SAVE_W 640u
+#define VM_SAVE_H 480u
+static uint8_t vm_save_rgb[VM_SAVE_W * VM_SAVE_H * 3u];
+static uint8_t vm_save_out[VM_SAVE_W * VM_SAVE_H * 3u + 65536u];
 
 
 #define OP_LOAD_ARR    0x24
@@ -209,6 +220,40 @@ unsigned int port_inl(unsigned short port);
 #define OP_DISK_HAS_FS    0xE6
 #define OP_DRIVE_ENTER    0xE7
 #define OP_DISK_MODEL     0xE8
+#define OP_GR_SAVE_PNG    0xF9
+#define OP_GR_SAVE_JPG    0xFA
+
+#include "../../../compiler/HolyC/g3d_ops.h"
+#include "../gfx3d.h"
+
+/* command line arguments and byte-wise file reading for HolyC programs */
+#define VM_ARGS 8
+#define VM_ARG_LEN 128
+static char vm_args[VM_ARGS][VM_ARG_LEN];
+static int vm_argc = 0;
+static int vm_file_index = -1;
+static int vm_file_size = 0;
+static int vm_cache_at = -1;
+static unsigned char vm_cache[512];
+
+int vm_hc_open(const char* path);
+int vm_hc_read(int index, unsigned int offset, unsigned char* buf, unsigned int len);
+
+void nwo_vm_set_args(int argc, const char* const* argv)
+{
+    int i, k;
+    vm_argc = 0;
+    vm_file_index = -1;
+    vm_file_size = 0;
+    vm_cache_at = -1;
+    for (i = 0; argv && i < argc && i < VM_ARGS; i++)
+    {
+        for (k = 0; argv[i] && argv[i][k] && k < VM_ARG_LEN - 1; k++)
+            vm_args[i][k] = argv[i][k];
+        vm_args[i][k] = '\0';
+        vm_argc++;
+    }
+}
 
 #define OP_JUMP             0x80
 #define OP_JUMP_FALSE       0x81
@@ -687,6 +732,21 @@ typedef struct
 
 } VmValue;
 
+static void vm_keep_string(unsigned int slot, VmValue* value)
+{
+    const char* from = value->as.string;
+    unsigned int i;
+
+    if (value->type != VM_STRING || slot >= NWO_VARIABLES || !from ||
+        from == vm_string_storage[slot])
+        return;
+    for (i = 0; i + 1 < NWO_INPUT_SIZE && from[i]; i++)
+        vm_string_storage[slot][i] = from[i];
+    vm_string_storage[slot][i] = '\0';
+    value->as.string = vm_string_storage[slot];
+    value->string_length = i;
+}
+
 typedef struct
 {
     int active;
@@ -699,6 +759,116 @@ typedef struct
 } VmVariable;
 
 static VmValue vm_array_pool[NWO_ARRAY_POOL_SIZE];
+
+/* ---- HolyC GrButton ---------------------------------------------------- */
+extern int keyboard_key_down(int key);
+uint32_t fb_get_width(void);
+void fb_hide_cursor(void);
+void fb_set_program_mouse(int visible);
+uint32_t fb_get_height(void);
+extern void keyboard_poll_hw(void);
+extern int keyboard_pollkey(void);
+
+#define HC_BUTTONS 64
+#define HC_LABEL   32
+
+extern int mouse_x(void);
+extern int mouse_y(void);
+extern int mouse_buttons(void);
+void graphics_begin(void);
+
+typedef struct {
+    int site, x, y, w, h;
+    unsigned int color, seen;
+    char label[HC_LABEL];
+} HcButton;
+
+static HcButton hc_buttons[HC_BUTTONS];
+static int hc_button_count;
+static int hc_button_pending = -1;
+static int hc_close_requested;
+static int hc_mouse_was_down, hc_click_x, hc_click_y;
+static unsigned int hc_click_seq;
+
+static void hc_mouse_update(void)
+{
+    int x = mouse_x(), y = mouse_y();
+    int down = mouse_buttons() & 1;
+
+    if (down && !hc_mouse_was_down) { hc_click_x = x; hc_click_y = y; hc_click_seq++; }
+    hc_mouse_was_down = down;
+    fb_draw_cursor(x, y);
+}
+
+static int hc_button_inside(const HcButton* b)
+{
+    return hc_click_x >= b->x && hc_click_x < b->x + b->w &&
+           hc_click_y >= b->y && hc_click_y < b->y + b->h;
+}
+
+static void hc_button_draw(const HcButton* b)
+{
+    int len = 0;
+    unsigned int r = (b->color >> 16) & 255, g = (b->color >> 8) & 255, bl = b->color & 255;
+
+    fb_draw_rect(b->x, b->y, b->w, b->h, b->color);
+    while (b->label[len]) len++;
+    if (len)   /* black text on light buttons, white on dark ones */
+        fb_draw_text(b->x + (b->w - len * 8) / 2, b->y + (b->h - 8) / 2, b->label,
+                     (r * 3 + g * 6 + bl) / 10 > 128 ? 0x000000 : 0xFFFFFF);
+}
+
+static void hc_buttons_redraw(void)
+{
+    for (int i = 0; i < hc_button_count; i++) hc_button_draw(&hc_buttons[i]);
+}
+
+/* Register and draw one button; 1 if it was clicked since the last call. */
+static int hc_button(int site, const int* box, unsigned int color, const char* label)
+{
+    HcButton* b = 0;
+    int i, clicked;
+
+    hc_mouse_update();
+    for (i = 0; i < hc_button_count; i++)
+        if (hc_buttons[i].site == site && hc_buttons[i].x == box[0] &&
+            hc_buttons[i].y == box[1])
+            b = &hc_buttons[i];
+    if (!b) {
+        if (hc_button_count >= HC_BUTTONS) return 0;
+        b = &hc_buttons[hc_button_count++];
+        b->seen = hc_click_seq;
+    }
+    b->site = site;
+    b->x = box[0]; b->y = box[1]; b->w = box[2]; b->h = box[3];
+    b->color = color;
+    for (i = 0; i < HC_LABEL - 1 && label[i]; i++) b->label[i] = label[i];
+    b->label[i] = '\0';
+    hc_button_draw(b);
+    clicked = b->seen != hc_click_seq && hc_button_inside(b);
+    b->seen = hc_click_seq;
+    return clicked;
+}
+
+/* Topmost button under the last click. */
+static int hc_button_hit(void)
+{
+    for (int i = hc_button_count - 1; i >= 0; i--)
+        if (hc_button_inside(&hc_buttons[i])) {
+            hc_buttons[i].seen = hc_click_seq;
+            hc_button_pending = hc_buttons[i].site;
+            return 1;
+        }
+    return 0;
+}
+
+static void hc_buttons_reset(void)
+{
+    hc_button_count = 0;
+    hc_button_pending = -1;
+    hc_close_requested = 0;
+    hc_mouse_was_down = mouse_buttons() & 1;
+}
 static int     vm_array_pool_used = 0;
 
 typedef struct
@@ -1878,6 +2048,12 @@ static int vm_scan_functions(
                 ip += 5;
                 break;
 
+            case OP_GFX3D:
+                if (ip + 1 > program->code_size)
+                    return 0;
+                ip += 1;
+                break;
+
             case OP_DECLARE_ARR:
                 if (ip + 9 > program->code_size)
                     return 0;
@@ -1938,6 +2114,7 @@ static int vm_scan_functions(
 int nwo_execute(
     NwoProgram* program)
 {
+    hc_buttons_reset();
     fb_set_backbuffer_enabled(program->version >= 2);
     NwoVM vm;
 
@@ -2475,6 +2652,7 @@ int nwo_execute(
                     value = converted;
                 }
 
+                vm_keep_string(slot, &value);
                 vm.variables[slot].value = value;
 
                 break;
@@ -3138,6 +3316,47 @@ int nwo_execute(
                         fb_draw_image_transparent(px, py, vm_image_scaled, dw, dh);
                     }
                     result = 1;
+                }
+
+                { VmValue v; v.type = VM_INT; v.as.integer = result; if (!vm_push(&vm, v)) return -1; }
+                break;
+            }
+            case OP_GR_SAVE_PNG:
+            case OP_GR_SAVE_JPG:
+            {
+                VmValue path_val, h_val, w_val, y_val, x_val;
+                char path[256];
+                unsigned int encoded_size = 0;
+                int result = 0;
+                int x, y;
+                unsigned int w, h;
+
+                if (!vm_pop_string(&vm, path, sizeof(path)) ||
+                    !vm_pop(&vm, &h_val) || !vm_pop(&vm, &w_val) ||
+                    !vm_pop(&vm, &y_val) || !vm_pop(&vm, &x_val))
+                    return -1;
+
+                x = vm_to_int(&x_val);
+                y = vm_to_int(&y_val);
+                w = (unsigned int)vm_to_int(&w_val);
+                h = (unsigned int)vm_to_int(&h_val);
+
+                if (w == 0) w = VM_SAVE_W;
+                if (h == 0) h = VM_SAVE_H;
+                if (w > VM_SAVE_W) w = VM_SAVE_W;
+                if (h > VM_SAVE_H) h = VM_SAVE_H;
+                if (x < 0) x = 0;
+                if (y < 0) y = 0;
+
+                if (fb_read_rgb(x, y, w, h, vm_save_rgb))
+                {
+                    int ok = (opcode == OP_GR_SAVE_PNG)
+                        ? nw_png_encode_rgb(vm_save_rgb, w, h, vm_save_out,
+                                            sizeof(vm_save_out), &encoded_size)
+                        : nw_jpeg_encode_rgb(vm_save_rgb, w, h, vm_save_out,
+                                             sizeof(vm_save_out), &encoded_size);
+                    if (ok)
+                        result = fs_write_binary_path(path, vm_save_out, encoded_size);
                 }
 
                 { VmValue v; v.type = VM_INT; v.as.integer = result; if (!vm_push(&vm, v)) return -1; }
@@ -3841,7 +4060,7 @@ int nwo_execute(
                     int r = vm_to_int(&a[2]);
                     unsigned int color = (unsigned int)vm_to_int(&a[3]);
                     fb_draw_ellipse(cx - r, cy - r, r * 2, r * 2,
-                                    color, color, 0);
+                                    color, color, 255);
                 }
                 else if (opcode == OP_GRADIENT)
                     fb_draw_gradient(vm_to_int(&a[0]), vm_to_int(&a[1]),
@@ -3939,6 +4158,192 @@ int nwo_execute(
                              (unsigned int)vm_to_int(&color));
                 break;
             }
+            case OP_GFX3D:
+            {
+                unsigned char sub;
+                VmValue v;
+                int a[10];
+                int n, k;
+
+                if (!vm_read_u8(&vm, &sub)) return -1;
+
+                if (sub == G3D_CHR)
+                {
+                    static char chr[8][2];
+                    static int next = 0;
+                    VmValue s;
+                    if (!vm_pop(&vm, &v)) return -1;
+                    next = (next + 1) & 7;
+                    chr[next][0] = (char)vm_to_int(&v);
+                    chr[next][1] = '\0';
+                    s.type = VM_STRING;
+                    s.as.string = chr[next];
+                    s.string_length = chr[next][0] ? 1 : 0;
+                    if (!vm_push(&vm, s)) return -1;
+                    break;
+                }
+
+                if (sub == G3D_ARGSTR)
+                {
+                    VmValue s;
+                    int i;
+                    unsigned int len = 0;
+                    if (!vm_pop(&vm, &v)) return -1;
+                    i = vm_to_int(&v);
+                    s.type = VM_STRING;
+                    s.as.string = (i >= 0 && i < vm_argc) ? vm_args[i] : "";
+                    while (s.as.string[len]) len++;
+                    s.string_length = len;
+                    if (!vm_push(&vm, s)) return -1;
+                    break;
+                }
+
+                if (sub >= G3D_KEYDOWN)
+                {
+                    VmValue r;
+                    int result = 0;
+
+                    if (sub == G3D_ARGC)
+                        result = vm_argc;
+                    else if (sub == G3D_FOPEN)
+                    {
+                        char path[256];
+                        if (!vm_pop_string(&vm, path, sizeof(path))) return -1;
+                        vm_file_size = vm_hc_open(path);
+                        vm_cache_at = -1;
+                        result = vm_file_size;
+                    }
+                    else if (sub == G3D_FBYTE)
+                    {
+                        int off;
+                        if (!vm_pop(&vm, &v)) return -1;
+                        off = vm_to_int(&v);
+                        result = -1;
+                        if (off >= 0 && off < vm_file_size)
+                        {
+                            int page = off & ~511;
+                            if (page != vm_cache_at)
+                            {
+                                unsigned int n = (unsigned int)(vm_file_size - page);
+                                if (n > 512) n = 512;
+                                vm_cache_at = vm_hc_read(vm_file_index, (unsigned int)page,
+                                                         vm_cache, n) ? page : -1;
+                            }
+                            if (page == vm_cache_at)
+                                result = vm_cache[off - page];
+                        }
+                    }
+                    else if (sub == G3D_KEYDOWN)
+                    {
+                        if (!vm_pop(&vm, &v)) return -1;
+                        keyboard_poll_hw();
+                        result = keyboard_key_down(vm_to_int(&v));
+                    }
+                    else if (sub == G3D_FORWARD)
+                    {
+                        if (!vm_pop(&vm, &v)) return -1;
+                        result = g3d_forward(vm_to_int(&v));
+                    }
+                    else if (sub == G3D_WIDTH)
+                        result = (int)fb_get_width();
+                    else if (sub == G3D_HEIGHT)
+                        result = (int)fb_get_height();
+                    else if (sub == G3D_BUTTON)
+                    {
+                        char label[HC_LABEL];
+                        VmValue site, color;
+                        int box[4];
+
+                        if (!vm_pop(&vm, &site)) return -1;
+                        if (!vm_pop_string(&vm, label, sizeof(label))) return -1;
+                        if (!vm_pop(&vm, &color)) return -1;
+                        for (k = 3; k >= 0; k--)
+                        {
+                            if (!vm_pop(&vm, &v)) return -1;
+                            box[k] = vm_to_int(&v);
+                        }
+                        graphics_begin();
+                        result = hc_button(vm_to_int(&site), box,
+                                           (unsigned int)vm_to_int(&color), label);
+                    }
+                    else if (sub == G3D_BTN_TAKE)
+                    {
+                        if (!vm_pop(&vm, &v)) return -1;
+                        result = hc_button_pending == vm_to_int(&v);
+                        if (result) hc_button_pending = -1;
+                    }
+                    else if (sub == G3D_BTN_WAIT)
+                    {
+                        unsigned int seen = hc_click_seq;
+
+                        vm_cancel_enabled = 1;
+                        graphics_begin();
+                        hc_buttons_redraw();
+                        if (vm_window_active)
+                            fb_subsurface_present();
+                        else
+                            fb_present();
+                        while (vm.running && !hc_close_requested)
+                        {
+                            int key = keyboard_pollkey();
+                            if (vm_cancel_requested || key == 3 || keyboard_take_ctrl_c())
+                            {
+                                vm_cancel_requested = 1;
+                                vm.running = 0;
+                                vm.result = -2;
+                                break;
+                            }
+                            if (key == 255)        /* Esc */
+                                break;
+                            hc_mouse_update();
+                            if (seen != hc_click_seq)
+                            {
+                                seen = hc_click_seq;
+                                if (hc_button_hit()) { result = 1; break; }
+                            }
+                            sleep(10);
+                        }
+                        hc_close_requested = 0;
+                    }
+                    else
+                    {
+                        print("[NWO VM] Unknown 3D operation.\n");
+                        return -1;
+                    }
+                    vm_set_int(&r, result);
+                    if (!vm_push(&vm, r)) return -1;
+                    break;
+                }
+
+                n = sub == G3D_TRI ? 10 : sub == G3D_CAMERA ? 6 :
+                    sub == G3D_CLEAR || sub == G3D_MOUSE ? 1 :
+                    sub == G3D_CAMERA_AT || sub == G3D_ROTATE ? 3 : 0;
+                for (k = n - 1; k >= 0; k--)
+                {
+                    if (!vm_pop(&vm, &v)) return -1;
+                    a[k] = vm_to_int(&v);
+                }
+
+                switch (sub)
+                {
+                    case G3D_MESH_BEGIN: g3d_mesh_begin(); break;
+                    case G3D_MESH_END:   g3d_mesh_end(); break;
+                    case G3D_TRI:        g3d_tri(a, (unsigned int)a[9]); break;
+                    case G3D_CAMERA:     g3d_camera(a[0], a[1], a[2], a[3], a[4], a[5]); break;
+                    case G3D_CLEAR:      g3d_clear((unsigned int)a[0]); break;
+                    case G3D_CAMERA_AT:  g3d_camera_at(a[0], a[1], a[2]); break;
+                    case G3D_ROTATE:     g3d_rotate(a[0], a[1], a[2]); break;
+                    case G3D_MOUSE:      fb_set_program_mouse(a[0]); break;
+                    case G3D_DRAW_MESH:  g3d_draw_mesh(); break;
+                    case G3D_SHOW:       graphics_begin(); g3d_show(); break;
+                    case G3D_CLOSE:      hc_close_requested = 1; break;
+                    default:
+                        print("[NWO VM] Unknown 3D operation.\n");
+                        return -1;
+                }
+                break;
+            }
+
             case OP_DRAW_TRI:
             {
                 VmValue color, y2, x2, y1, x1, y0, x0;
@@ -4219,7 +4624,9 @@ int nwo_execute(
             }
 
             case OP_CLEAR:
-                if (vm_window_active)
+                hc_button_count = 0;   /* Cls() removes the buttons too */
+                /* a program that is drawing clears its canvas, not the terminal */
+                if (vm_window_active || fb_graphics_mode)
                     fb_clear(0x000000);
                 else
                     clear();
@@ -4566,6 +4973,7 @@ int nwo_execute(
                         func->param_types[i - 1];
                     vm.variables[slot].is_array =
                         func->param_arrays[i - 1];
+                    vm_keep_string(slot, &value);
                     vm.variables[slot].value = value;
                 }
 
@@ -4673,6 +5081,23 @@ int nwo_execute(
 
                 result.type = VM_INT;
                 result.as.integer = vm_to_int(&value);
+
+                /* strings are returned as strings, in a buffer that stays
+                 * valid after the callee's variables are gone */
+                if (value.type == VM_STRING && value.as.string)
+                {
+                    char* out = hc_tmpstr();
+                    unsigned int n = 0;
+                    while (value.as.string[n] && n + 1 < NWO_INPUT_SIZE)
+                    {
+                        out[n] = value.as.string[n];
+                        n++;
+                    }
+                    out[n] = '\0';
+                    result.type = VM_STRING;
+                    result.as.string = out;
+                    result.string_length = n;
+                }
 
                 if (vm.call_sp > 0)
                 {

@@ -30,6 +30,37 @@ void fs_mkdir(const char* name) {
     if (!fs_quiet) print_success("Directory created.\n");
 }
 
+static void fs_print_size(unsigned long long bytes) {
+    static const unsigned long long units[3] = { SIZE_GB, SIZE_MB, SIZE_KB };
+    static const char* suffixes[3] = { "Gib", "Mib", "Kib" };
+
+    for (int i = 0; i < 3; i++) {
+        unsigned long long unit = units[i];
+        if (bytes >= unit) {
+            unsigned long long whole = bytes / unit;
+            unsigned long long tenths =
+                ((bytes % unit) * 10ULL + unit / 2ULL) / unit;
+
+            if (tenths >= 10ULL) {
+                whole++;
+                tenths = 0;
+            }
+
+            print_uint64(whole);
+            if (tenths != 0) {
+                putchar_os('.');
+                putchar_os((char)('0' + (int)tenths));
+            }
+            print(" ");
+            print(suffixes[i]);
+            return;
+        }
+    }
+
+    print_uint64(bytes);
+    print(" bytes");
+}
+
 void fs_ls(void) {
     print_title("\n=== DIRECTORY ===\n\n");
     int found = 0;
@@ -46,8 +77,8 @@ void fs_ls(void) {
                 print("  [FILE] ");
                 print(directory[i].name);
                 print(" (");
-                print_int((int)directory[i].size);
-                print(" bytes)\n");
+                fs_print_size((unsigned long long)directory[i].size);
+                print(")\n");
             }
             found = 1;
         }

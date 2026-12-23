@@ -50,7 +50,9 @@ void sleep(unsigned int ms);
 
 static volatile uint8_t* g_base;
 static int g_ready;
-static int g_failed;
+#ifndef HDA_HOST_TEST
+static int g_attempted;
+#endif
 
 static uint32_t* g_corb;
 static uint64_t* g_rirb;
@@ -62,6 +64,8 @@ static unsigned g_corb_wp;
 static unsigned g_rirb_rp;
 static unsigned g_codec;
 static uint32_t g_sd;
+static uint32_t g_codec_id;
+static const char* g_controller_name = "High Definition Audio";
 
 static unsigned g_dac_count;
 static uint8_t g_dacs[MAX_PINS];
@@ -380,6 +384,7 @@ static void remember_dac(unsigned dac)
 static int setup_codec(unsigned codec)
 {
     g_codec = codec;
+    g_codec_id = get_param(0, 0x00); /* codec vendor/device identifier */
     g_dac_count = 0;
 
     uint32_t root = get_param(0, 0x04);
@@ -566,12 +571,37 @@ static int hda_bring_up(void)
         if (setup_codec(c))
         {
             g_ready = 1;
-            g_failed = 0;
             return 1;
         }
     }
 
     return 0;
+}
+
+const char* hda_controller_name(void)
+{
+    return g_controller_name;
+}
+
+const char* hda_codec_name(void)
+{
+    unsigned vendor = (g_codec_id >> 16) & 0xFFFFu;
+
+    if (g_codec_id == 0)
+        return "unknown HDA codec";
+    if (g_codec_id == 0x10EC0257u)
+        return "Realtek ALC257 (marketed by Lenovo as ALC3287)";
+    if (vendor == 0x10ECu)
+        return "Realtek HDA codec";
+    if (vendor == 0x14F1u)
+        return "Conexant HDA codec";
+    if (vendor == 0x111Du)
+        return "IDT HDA codec";
+    if (vendor == 0x8384u)
+        return "SigmaTel HDA codec";
+    if (vendor == 0x8086u)
+        return "Intel HDA codec";
+    return "HDA codec";
 }
 
 #ifdef HDA_HOST_TEST
@@ -580,33 +610,103 @@ int hda_init(void)
     return hda_bring_up();
 }
 #else
+#define HDA_PCI_SCAN_MAX 256
+
+static int hda_device_priority(const pci_dev_t* dev)
+{
+    /* Prefer the integrated analog controller on both T14s Gen 1 variants.
+       Radeon HDMI audio is deliberately tried after the onboard controller. */
+    if (dev->vendor_id == 0x8086u && dev->device_id == 0x02C8u)
+        return 0; /* Intel Comet Lake-LP cAVS, T14s Gen 1 Intel */
+    if (dev->vendor_id == 0x1022u && dev->device_id == 0x15E3u)
+        return 0; /* AMD Family 17h HD Audio, T14s Gen 1 AMD */
+    if (dev->vendor_id == 0x8086u)
+        return 1;
+    if (dev->vendor_id == 0x1022u)
+        return 2;
+    if (dev->vendor_id == 0x1002u)
+        return 3; /* AMD/ATI display (HDMI/DP) audio */
+    return 2;
+}
+
+static const char* hda_name_for_pci(const pci_dev_t* dev)
+{
+    if (dev->vendor_id == 0x8086u && dev->device_id == 0x02C8u)
+        return "Intel Comet Lake-LP HDA (ThinkPad T14s Gen 1 class)";
+    if (dev->vendor_id == 0x1022u && dev->device_id == 0x15E3u)
+        return "AMD Family 17h HDA (ThinkPad T14s Gen 1 AMD class)";
+    if (dev->vendor_id == 0x1002u && dev->device_id == 0x1637u)
+        return "AMD Renoir HDMI HDA";
+    if (dev->vendor_id == 0x8086u && dev->device_id == 0x06C8u)
+        return "Intel Comet Lake-H HDA";
+    if (dev->vendor_id == 0x8086u && dev->device_id == 0x9DC8u)
+        return "Intel Cannon Lake-LP HDA";
+    return "High Definition Audio controller";
+}
+
 int hda_init(void)
 {
-    pci_dev_t dev;
-    uint64_t bar = 0;
-    int is64 = 0;
+    pci_dev_t devices[HDA_PCI_SCAN_MAX];
+    pci_dev_t candidates[HDA_PCI_SCAN_MAX];
+    int count;
+    int audio_count = 0;
 
     if (g_ready)
         return 1;
-    if (g_failed)
+    if (g_attempted)
         return 0;
-
-    g_failed = 1;
+    g_attempted = 1;
 
     if (!pmm_is_ready())
         return 0;
-    if (!pci_find_class(0x04, 0x03, 0x00, &dev))
-        return 0;
-    if (!pci_enable_mem_busmaster(&dev))
-        return 0;
-    pci_set_power_d0(&dev);
-    if (!pci_get_mmio_bar(&dev, 0, &bar, &is64) || bar == 0)
-        return 0;
 
-    mmu_mark_mmio_uncached(bar, 0x4000);
-    g_base = (volatile uint8_t*)(uintptr_t)bar;
+    count = pci_scan(devices, HDA_PCI_SCAN_MAX);
+    for (int i = 0; i < count; i++)
+    {
+        if (devices[i].class_code != 0x04u || devices[i].subclass != 0x03u)
+            continue;
 
-    return hda_bring_up();
+        candidates[audio_count++] = devices[i];
+    }
+
+    /* Insertion sort: onboard analog HDA first, display HDMI audio later. */
+    for (int i = 1; i < audio_count; i++)
+    {
+        pci_dev_t item = candidates[i];
+        int priority = hda_device_priority(&item);
+        int j = i;
+        while (j > 0 && hda_device_priority(&candidates[j - 1]) > priority)
+        {
+            candidates[j] = candidates[j - 1];
+            j--;
+        }
+        candidates[j] = item;
+    }
+
+    for (int i = 0; i < audio_count; i++)
+    {
+        pci_dev_t* dev = &candidates[i];
+        uint64_t bar = 0;
+        int is64 = 0;
+
+        if (!pci_enable_mem_busmaster(dev))
+            continue;
+        pci_set_power_d0(dev);
+        if (!pci_get_mmio_bar(dev, 0, &bar, &is64) || bar == 0)
+            continue;
+
+        mmu_mark_mmio_uncached(bar, 0x4000);
+        g_base = (volatile uint8_t*)(uintptr_t)bar;
+        g_controller_name = hda_name_for_pci(dev);
+        g_codec_id = 0;
+        g_dac_count = 0;
+        g_sd = 0;
+
+        if (hda_bring_up())
+            return 1;
+    }
+
+    return 0;
 }
 #endif
 

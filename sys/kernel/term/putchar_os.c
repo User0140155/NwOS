@@ -1,4 +1,5 @@
 #include "nwos_internal.h"
+#include "../fb.h"
 
 extern int gui_term_capture;
 void gui_term_putc(uint32_t c);
@@ -45,6 +46,8 @@ void clear(void)
     }
 
     fb_graphics_mode = 0;
+    /* otherwise text keeps going into the un-presented buffer: frozen screen */
+    fb_backbuffer_end();
 
     line_start = 0;
     line_count = 0;

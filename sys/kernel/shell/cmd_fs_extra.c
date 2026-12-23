@@ -3,10 +3,6 @@
 unsigned long long timer_ms(void);
 extern int gui_term_capture;
 
-/* ------------------------------------------------------------------ */
-/* rename <old> <new>                                                   */
-/* ------------------------------------------------------------------ */
-
 static void skip_spaces(const char** p)
 {
     while (**p == ' ' || **p == '\t') (*p)++;
@@ -54,10 +50,6 @@ void cmd_rename(const char* args)
         script_command_failed = 1;
     }
 }
-
-/* ------------------------------------------------------------------ */
-/* search <name> - scan every accessible filesystem                     */
-/* ------------------------------------------------------------------ */
 
 static int ascii_lower(char c)
 {

@@ -46,8 +46,11 @@ static uint32_t fb_sub_saved_width = 0;
 static uint32_t fb_sub_saved_height = 0;
 static int fb_sub_saved_back_active = 0;
 
-#define FB_CURSOR_SRC_WIDTH  14
-#define FB_CURSOR_SRC_HEIGHT 19
+#define FB_CURSOR_SRC_WIDTH  11
+#define FB_CURSOR_SRC_HEIGHT 18
+#define FB_CURSOR_SCALE      2
+#define FB_CURSOR_HOT_X      1     /* the tip of the arrow */
+#define FB_CURSOR_HOT_Y      2
 #define FB_CURSOR_SAVE_LIMIT 64
 static uint32_t fb_cursor_save[FB_CURSOR_SAVE_LIMIT * FB_CURSOR_SAVE_LIMIT];
 static int fb_cursor_save_x = 0;
@@ -58,6 +61,26 @@ static int fb_cursor_valid = 0;
 static int fb_cursor_enabled = 0;
 static int fb_cursor_x = 0;
 static int fb_cursor_y = 0;
+static int fb_mouse_user = 1;
+static int fb_mouse_program = 1;
+
+static void fb_cursor_restore(void);
+
+/* Anything drawn straight to the screen must first lift the pointer, or the
+   saved background would later overwrite the new pixels. */
+static inline void fb_cursor_guard(int x0, int y0, int x1, int y1)
+{
+    if (fb_cursor_valid && !fb_back_active &&
+        x0 < fb_cursor_save_x + fb_cursor_save_w && x1 > fb_cursor_save_x &&
+        y0 < fb_cursor_save_y + fb_cursor_save_h && y1 > fb_cursor_save_y)
+        fb_cursor_restore();
+}
+
+static inline void fb_cursor_lift(void)
+{
+    if (fb_cursor_valid && !fb_back_active)
+        fb_cursor_restore();
+}
 
 extern unsigned long long timer_us(void);
 
@@ -195,13 +218,6 @@ static uint32_t vga_to_rgb(uint8_t color) {
 }
 
 static int fb_initialized = 0;
-
-static const unsigned short cursor_rows[19] = {
-    0x800, 0xC00, 0xE00, 0xF00, 0xF80, 0xFC0, 0xFE0,
-    0xFF0, 0xFF8, 0xFFC, 0xFFE, 0xFE0, 0xCE0, 0x0E0,
-    0x0E0, 0x070, 0x070, 0x030, 0x030
-};
-
 
 static uint32_t fb_pack_rgb(uint32_t rgb)
 {
@@ -367,6 +383,7 @@ void fb_clear(uint32_t color) {
 }
 
 void fb_draw_char(int x, int y, char c, uint8_t color) {
+    fb_cursor_guard(x * 8, y * 8, x * 8 + 8, y * 8 + 8);
     if (!fb_addr) return;
     
     int px_start = x * 8;
@@ -391,6 +408,7 @@ void fb_draw_char(int x, int y, char c, uint8_t color) {
 }
 
 void fb_draw_char_transparent(int x, int y, char c, uint8_t color) {
+    fb_cursor_guard(x * 8, y * 8, x * 8 + 8, y * 8 + 8);
     if (!fb_addr) return;
 
     int px_start = x * 8;
@@ -415,6 +433,7 @@ void fb_draw_char_transparent(int x, int y, char c, uint8_t color) {
 }
 
 static void fb_fill_rect(int x0, int y0, int x1, int y1, uint32_t rgb) {
+    fb_cursor_guard(x0, y0, x1, y1);
     if (x0 < 0) x0 = 0;
     if (y0 < 0) y0 = 0;
     if (x1 > (int)fb_width) x1 = (int)fb_width;
@@ -432,6 +451,7 @@ static void fb_draw_char_box_fast_impl(
     int x0, int y0, int x1, int y1,
     uint32_t c, uint8_t color, int transparent)
 {
+    fb_cursor_guard(x0, y0, x1, y1);
     if (!fb_addr || x1 <= x0 || y1 <= y0)
         return;
 
@@ -490,6 +510,7 @@ void fb_draw_char_box_transparent(int x0, int y0, int x1, int y1, uint32_t c, ui
 }
 
 void fb_draw_image(int x, int y, const uint16_t* data, int width, int height) {
+    fb_cursor_lift();
     if (!fb_addr || !data || width <= 0 || height <= 0)
         return;
 
@@ -520,6 +541,7 @@ void fb_draw_image(int x, int y, const uint16_t* data, int width, int height) {
 
 /* Draw an RGB565 image, skipping pixels marked as fully transparent. */
 void fb_draw_image_transparent(int x, int y, const uint16_t* data, int width, int height) {
+    fb_cursor_lift();
     if (!fb_addr || !data || width <= 0 || height <= 0)
         return;
 
@@ -637,6 +659,7 @@ void fb_draw_tex_column_w(int x, int y, int w, int h,
 }
 
 void fb_draw_wallpaper(void) {
+    fb_cursor_lift();
 #if WALLPAPER_PRESENT
     if (!fb_addr || !fb_width || !fb_height || !WALLPAPER_WIDTH || !WALLPAPER_HEIGHT)
         return;
@@ -815,6 +838,49 @@ unsigned long long fb_get_present_us(void) {
     return fb_present_us;
 }
 
+/* Read a rectangle of the currently active framebuffer surface into packed
+ * top-down RGB888. Used by image encoders (Paint save). */
+int fb_read_rgb(int x, int y, unsigned int w, unsigned int h, uint8_t* rgb)
+{
+    if (!fb_addr || !w || !h || !rgb)
+        return 0;
+    if (x < 0 || y < 0 || w > fb_width || h > fb_height)
+        return 0;
+    if ((unsigned int)x + w > fb_width || (unsigned int)y + h > fb_height)
+        return 0;
+
+    uint32_t rmax = fb_red_size ? ((1u << fb_red_size) - 1u) : 0u;
+    uint32_t gmax = fb_green_size ? ((1u << fb_green_size) - 1u) : 0u;
+    uint32_t bmax = fb_blue_size ? ((1u << fb_blue_size) - 1u) : 0u;
+
+    for (unsigned int py = 0; py < h; ++py)
+    {
+        const uint32_t* row = (const uint32_t*)((const uint8_t*)fb_addr +
+            (uint64_t)((unsigned int)y + py) * fb_pitch) + (unsigned int)x;
+        uint8_t* dst = rgb + (size_t)py * w * 3u;
+
+        for (unsigned int px = 0; px < w; ++px)
+        {
+            uint32_t p = row[px];
+            uint32_t r = (p >> fb_red_pos) & rmax;
+            uint32_t g = (p >> fb_green_pos) & gmax;
+            uint32_t b = (p >> fb_blue_pos) & bmax;
+
+            if (fb_red_size != 8)
+                r = (r * 255u + rmax / 2u) / rmax;
+            if (fb_green_size != 8)
+                g = (g * 255u + gmax / 2u) / gmax;
+            if (fb_blue_size != 8)
+                b = (b * 255u + bmax / 2u) / bmax;
+
+            dst[px * 3u]     = (uint8_t)r;
+            dst[px * 3u + 1u] = (uint8_t)g;
+            dst[px * 3u + 2u] = (uint8_t)b;
+        }
+    }
+    return 1;
+}
+
 static int fb_floor_mul_div(int value, uint32_t mul, uint32_t div)
 {
     int64_t n = (int64_t)value * (int64_t)mul;
@@ -830,26 +896,21 @@ static int fb_ceil_mul_div(int value, uint32_t mul, uint32_t div)
     return -fb_floor_mul_div(-value, mul, div);
 }
 
-static int fb_cursor_source_pixel(int sx, int sy)
-{
-    int bit_col = sx - 1;
-    unsigned short bits;
-
-    if (sx < 0 || sx >= FB_CURSOR_SRC_WIDTH || sy < 0 || sy >= FB_CURSOR_SRC_HEIGHT)
-        return 0;
-
-    bits = cursor_rows[sy];
-    if (bit_col >= 0 && bit_col < 12 && (bits & (0x800u >> bit_col)))
-        return 2; /* white fill */
-
-    for (int col = 0; col < 12; ++col) {
-        if (bits & (0x800u >> col)) {
-            if (sx == col || sx == col + 2)
-                return 1;
-        }
-    }
-    return 0;
-}
+/* Mouse pointer: drawn by inverting whatever is under it. */
+static const uint8_t cursor_shape[FB_CURSOR_SRC_HEIGHT][FB_CURSOR_SRC_WIDTH] = {
+    {0,0,0,0,0,0,0,0,0,0,0},
+    {0,0,0,0,0,0,0,0,0,0,0},
+    {0,1,1,1,1,1,0,0,0,0,0},
+    {0,1,1,0,0,0,0,0,0,0,0},
+    {0,1,0,1,0,0,0,0,0,0,0},
+    {0,1,0,0,1,0,0,0,0,0,0},
+    {0,1,0,0,0,1,0,0,0,0,0},
+    {0,0,0,0,0,0,1,0,0,0,0},
+    {0,0,0,0,0,0,0,1,0,0,0},
+    {0,0,0,0,0,0,0,0,1,0,0},
+    {0,0,0,0,0,0,0,0,0,1,0},
+    {0,0,0,0,0,0,0,0,0,0,1},
+};
 
 static void fb_cursor_restore(void)
 {
@@ -874,10 +935,14 @@ static void fb_cursor_draw_overlay(void)
         !fb_hw_width || !fb_hw_height)
         return;
 
-    x0 = fb_floor_mul_div(fb_cursor_x - 1, fb_hw_width, fb_width);
-    y0 = fb_floor_mul_div(fb_cursor_y, fb_hw_height, fb_height);
-    x1 = fb_ceil_mul_div(fb_cursor_x + 13, fb_hw_width, fb_width);
-    y1 = fb_ceil_mul_div(fb_cursor_y + FB_CURSOR_SRC_HEIGHT, fb_hw_height, fb_height);
+    {
+        int left = fb_cursor_x - FB_CURSOR_HOT_X * FB_CURSOR_SCALE;
+        int top  = fb_cursor_y - FB_CURSOR_HOT_Y * FB_CURSOR_SCALE;
+        x0 = fb_floor_mul_div(left, fb_hw_width, fb_width);
+        y0 = fb_floor_mul_div(top, fb_hw_height, fb_height);
+        x1 = fb_ceil_mul_div(left + FB_CURSOR_SRC_WIDTH * FB_CURSOR_SCALE, fb_hw_width, fb_width);
+        y1 = fb_ceil_mul_div(top + FB_CURSOR_SRC_HEIGHT * FB_CURSOR_SCALE, fb_hw_height, fb_height);
+    }
 
     width = x1 - x0;
     height = y1 - y0;
@@ -910,14 +975,11 @@ static void fb_cursor_draw_overlay(void)
         for (int px = clip_x0; px < clip_x1; ++px) {
             int save_x = px - clip_x0;
             int sx = (int)(((int64_t)(px - x0) * FB_CURSOR_SRC_WIDTH) / width);
-            int kind;
             if (sx < 0) sx = 0;
             if (sx >= FB_CURSOR_SRC_WIDTH) sx = FB_CURSOR_SRC_WIDTH - 1;
 
             fb_cursor_save[save_y * fb_cursor_save_w + save_x] = row[px];
-            kind = fb_cursor_source_pixel(sx, sy);
-            if (kind == 1) row[px] = fb_pack_rgb(0x000000);
-            else if (kind == 2) row[px] = fb_pack_rgb(0xFFFFFF);
+            if (cursor_shape[sy][sx]) row[px] ^= 0x00FFFFFFu;
         }
     }
     fb_cursor_valid = 1;
@@ -977,8 +1039,27 @@ void fb_present(void) {
     fb_present_us += timer_us() - start;
 }
 
+void fb_hide_cursor(void) {
+    fb_cursor_restore();
+    fb_cursor_enabled = 0;
+}
+
+/* "mouse -cursor = false" (user) and MouseCursor(0) (a HolyC program). */
+void fb_set_mouse_visible(int visible) {
+    fb_mouse_user = visible != 0;
+    if (!fb_mouse_user) fb_hide_cursor();
+}
+
+void fb_set_program_mouse(int visible) {
+    fb_mouse_program = visible != 0;
+    if (!fb_mouse_program) fb_hide_cursor();
+}
+
+int fb_mouse_visible(void) { return fb_mouse_user; }
+
 void fb_draw_cursor(int x, int y) {
-    if (!fb_hw_addr || !fb_width || !fb_height)
+    if (!fb_hw_addr || !fb_width || !fb_height ||
+        !fb_mouse_user || !fb_mouse_program)
         return;
 
     if (fb_cursor_enabled && fb_cursor_x == x && fb_cursor_y == y && fb_cursor_valid)
@@ -1024,6 +1105,7 @@ void fb_draw_int(int x, int y, int value, uint32_t color) {
 }
 
 void fb_draw_rect(int x, int y, int w, int h, uint32_t color) {
+    fb_cursor_guard(x, y, x + w, y + h);
     if (!fb_addr) return;
     color = fb_pack_rgb(color);
     for (int j = 0; j < h; j++) {
@@ -1038,6 +1120,7 @@ void fb_draw_rect(int x, int y, int w, int h, uint32_t color) {
 }
 
 static void fb_put_pixel(int x, int y, uint32_t color) {
+    fb_cursor_guard(x, y, x + 1, y + 1);
     if (!fb_addr) return;
     if (x < 0 || y < 0 || x >= (int)fb_width || y >= (int)fb_height) return;
     uint32_t* pixel = (uint32_t*)((uint8_t*)fb_addr + y * fb_pitch + x * 4);
@@ -1128,28 +1211,28 @@ void fb_draw_cube_default(uint32_t color) {
 /* ------------------------------------------------------------------ */
 
 /* Fixed-point sine table: 256 entries, value = sin(i*2pi/256)*256. */
-static const short fb_sin256[64] = {
-      0,  25,  50,  75,  99, 123, 146, 168,
-    189, 209, 227, 243, 256, 267, 277, 284,
-    289, 292, 293, 292, 289, 284, 277, 267,
-    256, 243, 227, 209, 189, 168, 146, 123,
-     99,  75,  50,  25,   0, -25, -50, -75,
-    -99,-123,-146,-168,-189,-209,-227,-243,
-   -256,-267,-277,-284,-289,-292,-293,-292,
-   -289,-284,-277,-267,-256,-243,-227,-209,
-   -189,-168,-146,-123, -99, -75, -50, -25
+/* round(256 * sin(d)) for d = 0..90 degrees */
+static const short fb_sin_quarter[91] = {
+       0,   4,   9,  13,  18,  22,  27,  31,  36,  40,
+      44,  49,  53,  58,  62,  66,  71,  75,  79,  83,
+      88,  92,  96, 100, 104, 108, 112, 116, 120, 124,
+     128, 132, 136, 139, 143, 147, 150, 154, 158, 161,
+     165, 168, 171, 175, 178, 181, 184, 187, 190, 193,
+     196, 199, 202, 204, 207, 210, 212, 215, 217, 219,
+     222, 224, 226, 228, 230, 232, 234, 236, 237, 239,
+     241, 242, 243, 245, 246, 247, 248, 249, 250, 251,
+     252, 253, 254, 254, 255, 255, 255, 256, 256, 256,
+     256
 };
 
 static int fb_sin(int deg)
 {
     int i = deg % 360;
     if (i < 0) i += 360;
-    i = (i * 256) / 360;
-    int q = i >> 6;
-    int r = i & 63;
-    int a = fb_sin256[q];
-    int b = fb_sin256[(q + 1) & 63];
-    return a + ((b - a) * r) / 64;
+    if (i <= 90)  return  fb_sin_quarter[i];
+    if (i <= 180) return  fb_sin_quarter[180 - i];
+    if (i <= 270) return -fb_sin_quarter[i - 180];
+    return -fb_sin_quarter[360 - i];
 }
 
 static int fb_cos(int deg)
@@ -1311,6 +1394,7 @@ void fb_draw_pyramid3d(int cx, int cy, int size, int rx, int ry,
 }
 
 void fb_draw_text(int x, int y, const char* text, uint32_t color) {
+    fb_cursor_lift();
     if (text == 0) return;
 
     color = fb_pack_rgb(color);
@@ -1466,6 +1550,7 @@ static uint32_t aero_mix(uint32_t dst, uint32_t src, int al)
 
 static void aero_blend(int x, int y, uint32_t rgb, int alpha)
 {
+    fb_cursor_lift();
     uint32_t* p;
 
     if (alpha <= 0)
@@ -1485,6 +1570,7 @@ static void aero_blend(int x, int y, uint32_t rgb, int alpha)
 
 static void aero_span(int py, int xl256, int xr256, uint32_t rgb, int alpha)
 {
+    fb_cursor_lift();
     int xl, xr, i;
     uint32_t* row;
 
@@ -1758,5 +1844,33 @@ void fb_draw_bubble(int cx, int cy, int r, int alpha)
                     aero_blend(hx + xx, hy + yy, 0xFFFFFF,
                                (((hr * hr - e) * 200) / (hr * hr + 1) + 40) * alpha / 255);
             }
+    }
+}
+
+/* Stretch a 0x00RRGGBB image over the whole screen (used by the 3D renderer). */
+void fb_blit_scaled(const uint32_t* src, int w, int h)
+{
+    fb_cursor_lift();
+    static uint32_t row[FB_BACKBUFFER_WIDTH];
+    int last = -1;
+
+    if (!fb_addr || fb_bpp != 32 || w <= 0 || h <= 0 ||
+        fb_width > FB_BACKBUFFER_WIDTH)
+        return;
+
+    for (uint32_t y = 0; y < fb_height; y++)
+    {
+        int sy = (int)((uint64_t)y * (uint32_t)h / fb_height);
+        uint32_t* dst = (uint32_t*)((uint8_t*)fb_addr + (uint64_t)y * fb_pitch);
+
+        if (sy != last)
+        {
+            const uint32_t* line = src + (uint64_t)sy * (uint32_t)w;
+            for (uint32_t x = 0; x < fb_width; x++)
+                row[x] = fb_pack_rgb(line[(uint64_t)x * (uint32_t)w / fb_width]);
+            last = sy;
+        }
+        for (uint32_t x = 0; x < fb_width; x++)
+            dst[x] = row[x];
     }
 }
