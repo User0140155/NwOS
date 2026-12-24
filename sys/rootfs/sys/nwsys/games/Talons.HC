@@ -4,6 +4,7 @@
 // Compile (in this folder): holyc Talons.HC -o bin/Talons.nwo
 
 #include "talons/config.HC"
+#include "talons/music.HC"
 #include "talons/world.HC"
 #include "talons/fish.HC"
 #include "talons/bird.HC"
@@ -17,8 +18,11 @@ U0 Frame()
     {
         DrawScene();
         DrawHUD();
+        MusicTick();
         Flush();
     }
+    else
+        MusicStop();
     Sleep(30);
 }
 
@@ -34,17 +38,20 @@ U0 main()
     Title();
     if (Menu() == 0)
     {
+        MusicStop();
         Cls();
         return;
     }
     while (1)
     {
         InitGame();
+        MusicStart();
         while (Running == 1)
             Frame();
         EndScreen();
         if (Menu() == 0)
         {
+            MusicStop();
             Cls();
             return;
         }

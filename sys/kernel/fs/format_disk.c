@@ -38,6 +38,7 @@ void fs_format_disk_empty(void)
         return;
     }
     /* minimal dirs for scratch mode */
+    fs_dir_deferred = 1;
     fs_mkdir("sys");
     fs_mkdir("home");
     fs_mkdir("bin");
@@ -54,6 +55,7 @@ void fs_format_disk_empty(void)
     }
     fs_mkdir("etc");
     fs_mkdir("tmp");
+    fs_dir_deferred = 0;
     fs_save_directory();
     fs_quiet = 0;
     current_dir = 0;
@@ -67,6 +69,10 @@ void fs_format_disk(int drive_idx) {
         fs_quiet = 0;
         return;
     }
+
+    /* Defer the directory write until all rootfs files are installed.  Writing
+     * the whole directory after every file would be quadratic in file count. */
+    fs_dir_deferred = 1;
 
     fs_mkdir("sys");
     fs_mkdir("home");
@@ -82,60 +88,66 @@ void fs_format_disk(int drive_idx) {
         }
     }
 
-    for (int i = 0; i < ROOTFS_FILE_COUNT; i++)
     {
-        const char* path = rootfs_files[i].path;
-        const unsigned char* data = rootfs_files[i].data;
-        unsigned int size = rootfs_files[i].size;
-
+        fs_rootfs_iter_t it;
+        char path[256];
         char file_name[MAX_FILENAME];
+        const unsigned char* data;
+        unsigned int size;
+        int index = 0;
 
-        int parent = fs_prepare_rootfs_path(path, file_name);
-
-        if (parent < 0)
+        if (!fs_rootfs_open(&it))
+            print_error("Warning: rootfs image module not found.\n");
+        else
         {
-            print_error("Cannot prepare rootfs path: ");
-            print(path);
-            putchar_os('\n');
-            continue;
-        }
+            while (fs_rootfs_next(&it, path, sizeof(path), &data, &size))
+            {
+                int parent = fs_prepare_rootfs_path(path, file_name);
 
-        current_dir = (uint16_t)parent;
+                if (parent < 0)
+                {
+                    print_error("Cannot prepare rootfs path: ");
+                    print(path);
+                    putchar_os('\n');
+                    continue;
+                }
 
-        if (!fs_live_build)
-        {
-            print("    [");
-            print_int(i + 1);
-            print("/");
-            print_int(ROOTFS_FILE_COUNT);
-            print("] ");
-            print(path);
-            print("  (");
-            print_int((int)size);
-            print(" bytes)\n");
-        }
+                current_dir = (uint16_t)parent;
 
-        if (fs_find(file_name) != -1)
-            continue;
+                if (!fs_live_build)
+                {
+                    print("    [");
+                    print_int(++index);
+                    print("] ");
+                    print(path);
+                    print("  (");
+                    print_int((int)size);
+                    print(" bytes)\n");
+                }
 
-        fs_create(file_name);
+                if (fs_find(file_name) != -1)
+                    continue;
 
-        int idx = fs_find(file_name);
+                fs_create(file_name);
 
-        if (idx == -1)
-        {
-            print_error("Cannot create file: ");
-            print(path);
-            putchar_os('\n');
-            continue;
-        }
+                int entry = fs_find(file_name);
 
-        if (!fs_write_binary(file_name, data, size))
-        {
-            print_error("Disk write failed: ");
-            print(path);
-            putchar_os('\n');
-            continue;
+                if (entry == -1)
+                {
+                    print_error("Cannot create file: ");
+                    print(path);
+                    putchar_os('\n');
+                    continue;
+                }
+
+                if (!fs_write_binary(file_name, data, size))
+                {
+                    print_error("Disk write failed: ");
+                    print(path);
+                    putchar_os('\n');
+                    continue;
+                }
+            }
         }
     }
 
@@ -148,6 +160,7 @@ void fs_format_disk(int drive_idx) {
         if (homed >= 0) { current_dir = (uint16_t)homed; fs_mkdir("pkg"); current_dir = saved; }
     }
 
+    fs_dir_deferred = 0;
     fs_save_directory();
 
     fs_quiet = 1;

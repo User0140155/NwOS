@@ -43,6 +43,8 @@ static void cmd_calc(void)            { hc_app(HC_APP("Calc.nwo"), ""); }
 static void cmd_clock(void)           { hc_app(HC_APP("Clock.nwo"), ""); }
 static void cmd_varoom(void)          { run_nwo_from_dir("/sys/nwsys/games/bin", "Varoom.nwo"); }
 
+static void cmd_castle(void)          { run_nwo_from_dir("/sys/nwsys/games/bin", "CastleFrankenstein.nwo"); }
+
 /* mouse -cursor = true|false */
 static void cmd_mouse(const char* args)
 {
@@ -121,6 +123,8 @@ static const Command commands[] =
     CMD_ARG("python3",      python_command,  "python3 [file.py] [args...] - alias for python"),
     CMD    ("apps",         apps_list,       "apps - List of apps"),
     CMD    ("Varoom",       cmd_varoom,       "Varoom - desert racing in 3D"),
+    CMD    ("CastleFrankenstein", cmd_castle, "CastleFrankenstein - 3D monster shooter"),
+    CMD    ("castle",       cmd_castle,       0),
     CMD_ARG("disasm",       cmd_disasm,       "disasm <file> - disassemble NWO bytecode or x86-64"),
     CMD_ARG("wc",           cmd_wc,           "wc <file> - count lines, words and bytes"),
     CMD    ("gcalc",        cmd_calc,         "gcalc - calculator with buttons"),

@@ -89,6 +89,7 @@ SOURCES_REL := \
     sys/kernel/audio/audiostat.c \
     sys/kernel/audio/listen.c \
     sys/kernel/audio/startup_sound.c \
+    sys/kernel/audio/game_sfx.c \
     sys/kernel/fs/chain.c \
     sys/kernel/fs/create.c \
     sys/kernel/fs/current_path.c \
@@ -102,6 +103,7 @@ SOURCES_REL := \
     sys/kernel/fs/fs_rmdir.c \
     sys/kernel/fs/fs_write.c \
     sys/kernel/fs/install_format_partition.c \
+    sys/kernel/fs/rootfs_image.c \
     sys/kernel/fs/max_seq.c \
     sys/kernel/fs/prepare_rootfs_path.c \
     sys/kernel/fs/read_directory_of.c \
@@ -251,7 +253,9 @@ GRUB_ISO_CFG := $(ROOT)/boot/grub/grub.cfg
 GRUB_ESP_CFG := $(ROOT)/boot/grub/grub-esp.cfg
 GRUB_ESP_EFI := $(BUILD)/grub-esp/BOOTX64.EFI
 ESP_IMAGE := $(BUILD)/nwos-esp.img
-ESP_PARTITION_SECTORS := 14336
+ROOTFS_IMAGE := $(BUILD)/rootfs.bin
+ROOTFS_SOURCES := $(shell find $(ROOT)/sys/rootfs -type f 2>/dev/null | sort)
+ESP_MAX_SECTORS := 1048576
 
 # Optional TempleOS-style Shift+F7 passage corpus (UTF-8, one verse per line).
 NWBIBLE_SOURCE := $(ROOT)/data/passages/world_english_bible.txt
@@ -410,20 +414,36 @@ $(GRUB_ESP_EFI): $(GRUB_ESP_CFG) | check-grub-tools $(BUILD)
 	  --modules="$(GRUB_EFI_MODULES)" \
 	  --locales="" --fonts="" --themes="" \
 	  "boot/grub/grub.cfg=$(GRUB_ESP_CFG)"
-	@test -s "$@" || { echo 'GRUB UEFI executable was not created.' >&2; exit 1; }; \
-	max_bytes=$$(( $(ESP_PARTITION_SECTORS) * 512 )); \
-	actual_bytes=$$(stat -c %s "$@"); \
-	if (( actual_bytes >= max_bytes )); then \
-	  printf 'GRUB UEFI executable is too large for the fixed %s MiB ESP (%s bytes).\n' \
-	    "$$(( max_bytes / 1024 / 1024 ))" "$$actual_bytes" >&2; \
-	  exit 1; \
-	fi
+	@test -s "$@" || { echo 'GRUB UEFI executable was not created.' >&2; exit 1; }
 
-$(ESP_IMAGE): $(KERNEL_ELF) $(GRUB_ESP_EFI) $(GRUB_ESP_CFG) $(NWBIBLE_ISO_DEPS) | check-boot-tools $(BUILD)
+$(ROOTFS_IMAGE): $(ROOT)/tools/gen_rootfs.py $(ROOTFS_SOURCES) | $(BUILD)
+	cd "$(ROOT)" && $(PYTHON) tools/gen_rootfs.py
+
+$(ESP_IMAGE): $(KERNEL_ELF) $(GRUB_ESP_EFI) $(GRUB_ESP_CFG) $(ROOTFS_IMAGE) $(NWBIBLE_ISO_DEPS) | check-boot-tools $(BUILD)
 	@set -eu; \
+	payload=0; \
+	for f in "$(GRUB_ESP_EFI)" "$(KERNEL_ELF)" "$(ROOTFS_IMAGE)" "$(GRUB_ESP_CFG)"; do \
+	  payload=$$(( payload + $$(stat -c %s "$$f") )); \
+	done; \
+	if [[ -f "$(NWBIBLE_MODULE)" ]]; then \
+	  payload=$$(( payload + $$(stat -c %s "$(NWBIBLE_MODULE)") )); \
+	fi; \
+	slack=$$(( payload / 5 + 4 * 1024 * 1024 )); \
+	need=$$(( payload + slack )); \
+	sectors=$$(( (need + 511) / 512 )); \
+	if (( sectors < 14336 )); then sectors=14336; fi; \
+	if (( sectors > $(ESP_MAX_SECTORS) )); then \
+	  printf 'Boot payload exceeds the %s MiB FAT16 ESP limit.\n' \
+	    "$$(( $(ESP_MAX_SECTORS) / 2048 ))" >&2; \
+	  exit 1; \
+	fi; \
+	align=2048; \
+	sectors=$$(( ((sectors + align - 1) / align) * align )); \
+	spc=1; \
+	while (( sectors / spc > 60000 )); do spc=$$(( spc * 2 )); done; \
 	rm -f "$@"; \
-	truncate -s $$(( $(ESP_PARTITION_SECTORS) * 512 )) "$@"; \
-	"$(MKFS_FAT)" -F 16 -s 1 -n NWOSBOOT "$@" >/dev/null; \
+	truncate -s $$(( sectors * 512 )) "$@"; \
+	"$(MKFS_FAT)" -F 16 -s $$spc -S 512 -n NWOSBOOT "$@" >/dev/null; \
 	"$(MMD)" -i "$@" ::/EFI; \
 	"$(MMD)" -i "$@" ::/EFI/BOOT; \
 	"$(MMD)" -i "$@" ::/boot; \
@@ -432,18 +452,20 @@ $(ESP_IMAGE): $(KERNEL_ELF) $(GRUB_ESP_EFI) $(GRUB_ESP_CFG) $(NWBIBLE_ISO_DEPS) 
 	"$(MCOPY)" -i "$@" "$(GRUB_ESP_EFI)" ::/EFI/BOOT/BOOTX64.EFI; \
 	"$(MCOPY)" -i "$@" "$(KERNEL_ELF)" ::/boot/kernel.elf; \
 	"$(MCOPY)" -i "$@" "$(GRUB_ESP_CFG)" ::/boot/grub/grub.cfg; \
+	"$(MCOPY)" -i "$@" "$(ROOTFS_IMAGE)" ::/boot/nwos/rootfs.img; \
 	if [[ -f "$(NWBIBLE_MODULE)" ]]; then \
 	  "$(MCOPY)" -i "$@" "$(NWBIBLE_MODULE)" ::/boot/nwos/world_english_bible.txt; \
 	fi; \
 	"$(FILE)" "$@"; \
 	ls -lh "$@"
 
-$(ISO_STAMP): $(KERNEL_ELF) $(ESP_IMAGE) $(GRUB_ISO_CFG) $(NWBIBLE_ISO_DEPS) $(ROOT)/Makefile | check-tools check-grub-tools $(BUILD)
+$(ISO_STAMP): $(KERNEL_ELF) $(ESP_IMAGE) $(ROOTFS_IMAGE) $(GRUB_ISO_CFG) $(NWBIBLE_ISO_DEPS) $(ROOT)/Makefile | check-tools check-grub-tools $(BUILD)
 	@set -eu; \
 	rm -rf "$(ISO_ROOT)"; \
 	mkdir -p "$(ISO_ROOT)/boot/grub" "$(ISO_ROOT)/boot/nwos" "$(ISO_ROOT)/data/licenses"; \
 	install -m 0644 "$(KERNEL_ELF)" "$(ISO_ROOT)/boot/kernel.elf"; \
 	install -m 0644 "$(ESP_IMAGE)" "$(ISO_ROOT)/boot/nwos/esp.img"; \
+	install -m 0644 "$(ROOTFS_IMAGE)" "$(ISO_ROOT)/boot/nwos/rootfs.img"; \
 	if [[ -f "$(NWBIBLE_MODULE)" ]]; then \
 	  install -m 0644 "$(NWBIBLE_MODULE)" "$(ISO_ROOT)/boot/nwos/world_english_bible.txt"; \
 	  install -m 0644 "$(NWBIBLE_NOTICE)" "$(ISO_ROOT)/data/licenses/WORLD-ENGLISH-BIBLE-NOTICE.txt"; \

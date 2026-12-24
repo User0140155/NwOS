@@ -76,6 +76,8 @@ unsigned int fs_alloc_cluster(void)
 {
     unsigned int n = fs_sb.clusters;
     unsigned int c = fs_sb.hint;
+    unsigned int sectors;
+    unsigned int start_sec;
 
     if (n == 0)
         return 0;
@@ -83,23 +85,40 @@ unsigned int fs_alloc_cluster(void)
     if (c < 1 || c > n)
         c = 1;
 
-    for (unsigned int k = 0; k < n; k++)
-    {
-        unsigned int idx = c - 1;
+    sectors = (n + 127u) / 128u;
+    start_sec = (c - 1) / 128u;
 
-        if (fat_load(idx / 128) != 0)
+    /* Scan one FAT sector at a time instead of reloading it for every cluster. */
+    for (unsigned int s = 0; s < sectors; s++)
+    {
+        unsigned int sec = start_sec + s;
+        unsigned int first;
+        unsigned int last;
+        unsigned int limit;
+
+        if (sec >= sectors)
+            sec -= sectors;
+
+        if (fat_load(sec) != 0)
             return 0;
 
-        if (fat_buf[idx % 128] == 0)
+        first = (sec == start_sec) ? (c - 1) % 128u : 0u;
+        limit = n - sec * 128u;
+        last = (limit < 128u) ? limit : 128u;
+
+        for (unsigned int i = first; i < last; i++)
         {
-            if (fat_set(c, FS_FAT_EOC) != 0)
-                return 0;
+            if (fat_buf[i] == 0)
+            {
+                unsigned int found = sec * 128u + i + 1u;
 
-            fs_sb.hint = (c < n) ? c + 1 : 1;
-            return c;
+                if (fat_set(found, FS_FAT_EOC) != 0)
+                    return 0;
+
+                fs_sb.hint = (found < n) ? found + 1u : 1u;
+                return found;
+            }
         }
-
-        c = (c < n) ? c + 1 : 1;
     }
 
     return 0;
@@ -461,7 +480,7 @@ int fs_format_layout(unsigned int total)
     if (total < FS_MIN_SECTORS)
         return -1;
 
-    while (total / csec > FS_MAX_CLUSTERS)
+    while (total / csec > FS_MAX_CLUSTERS && csec < 1024u)
         csec *= 2;
 
     max_clusters = total / csec;
@@ -526,6 +545,7 @@ static DirEntry fs_dir_boot[FS_DIR_BOOT_ENTRIES];
 
 DirEntry* directory = fs_dir_boot;
 int fs_dir_cap = FS_DIR_BOOT_ENTRIES;
+int fs_dir_deferred = 0;
 
 static void fs_entry_clear_at(DirEntry* entry)
 {
@@ -545,8 +565,16 @@ int fs_dir_reserve(int needed)
     if (needed <= fs_dir_cap)
         return 0;
 
+    if (needed > FS_DIR_MAX_ENTRIES)
+        return -1;
+
     while (new_cap < needed)
-        new_cap *= 2;
+    {
+        if (new_cap > FS_DIR_MAX_ENTRIES / 2)
+            new_cap = FS_DIR_MAX_ENTRIES;
+        else
+            new_cap *= 2;
+    }
 
     fresh = (DirEntry*)fs_mem_alloc((unsigned long)new_cap * sizeof(DirEntry));
 
@@ -567,13 +595,29 @@ int fs_dir_reserve(int needed)
     return 0;
 }
 
+static int fs_dir_alloc_hint = 1;
+
 /* First free slot (never slot 0, which is the root); grows the table. */
 int fs_dir_alloc_slot(void)
 {
-    for (int i = 1; i < fs_dir_cap; i++)
+    int slot;
+
+    for (int i = fs_dir_alloc_hint; i < fs_dir_cap; i++)
     {
         if (!directory[i].used)
+        {
+            fs_dir_alloc_hint = i + 1;
             return i;
+        }
+    }
+
+    for (int i = 1; i < fs_dir_alloc_hint && i < fs_dir_cap; i++)
+    {
+        if (!directory[i].used)
+        {
+            fs_dir_alloc_hint = i + 1;
+            return i;
+        }
     }
 
     int old = fs_dir_cap;
@@ -581,6 +625,7 @@ int fs_dir_alloc_slot(void)
     if (fs_dir_reserve(old + 1) != 0)
         return -1;
 
+    fs_dir_alloc_hint = old + 1;
     return old;
 }
 
@@ -590,6 +635,8 @@ void fs_entry_clear(int index)
         return;
 
     fs_entry_clear_at(&directory[index]);
+    if (index > 0 && index < fs_dir_alloc_hint)
+        fs_dir_alloc_hint = index;
 }
 
 int fs_file_write(int index, const unsigned char* data, unsigned int size)

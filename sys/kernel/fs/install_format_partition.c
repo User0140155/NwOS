@@ -1,6 +1,10 @@
 #define NWOS_INCLUDE_ROOTFS_DATA_H
 #include "nwos_internal.h"
 
+#ifndef NWOS_EMBEDDED_SYS_CONF
+#define NWOS_EMBEDDED_SYS_CONF ""
+#endif
+
 static unsigned long long install_disk_usage(void);
 
 int fs_install_format_partition(int drive_idx, unsigned int partition_lba)
@@ -32,60 +36,87 @@ unsigned int fs_layout_sectors(void)
 
 static void fs_live_apply_embedded_language(void)
 {
-    char buffer[SETTINGS_MAX];
     char value[80];
-    unsigned int size;
 
-    for (int i = 0; i < ROOTFS_FILE_COUNT; i++)
-    {
-        if (strcmp(rootfs_files[i].path, "/sys/sys.conf") != 0)
-            continue;
-
-        size = rootfs_files[i].size;
-        if (size >= sizeof(buffer)) size = sizeof(buffer) - 1;
-        for (unsigned int j = 0; j < size; j++)
-            buffer[j] = (char)rootfs_files[i].data[j];
-        buffer[size] = '\0';
-
-        if (cfg_find_key(buffer, "lang", value, sizeof(value)) ||
-            cfg_find_key(buffer, "lang_def", value, sizeof(value)))
-            ui_lang_set(value);
-        return;
-    }
+    if (cfg_find_key(NWOS_EMBEDDED_SYS_CONF, "lang", value, sizeof(value)) ||
+        cfg_find_key(NWOS_EMBEDDED_SYS_CONF, "lang_def", value, sizeof(value)))
+        ui_lang_set(value);
 }
 
 static void fs_ram_init_common(void)
 {
-    static const unsigned int mb_sizes[] = { 64, 32, 16, 8 };
+    unsigned long long free_bytes;
+    unsigned long long target;
+    unsigned long long allocated = 0;
+    unsigned int static_chunks = (FS_RAM_LBAS * 512u) / FS_RAM_CHUNK_BYTES;
+    const unsigned char* rootfs_ptr = 0;
+    unsigned int rootfs_size = 0;
+    unsigned int rootfs_windows;
 
     fs_ram_mode = 1;
     fs_part_lba = 0;
     fs_current_drive = 0;
+    fs_ram_reset();
 
-    int fresh = 0;
-
-    if (fs_ram_lbas <= FS_RAM_LBAS)
+    free_bytes = pmm_is_ready() ? pmm_total_free_bytes() : 0;
+    if (!installer_find_multiboot_module("nwos-rootfs-image",
+                                         &rootfs_ptr, &rootfs_size))
     {
-        for (unsigned int k = 0; k < 4; k++)
+        rootfs_ptr = 0;
+        rootfs_size = 0;
+    }
+
+    /* Allocate most of the free RAM for writable filesystem space, leaving
+     * room for the directory table and kernel allocations.  When the rootfs
+     * GRUB module is present its pages are appended to the RAM disk below,
+     * so the archive is copied once instead of being stored twice. */
+    target = (free_bytes * 75ull) / 100ull;
+
+    if (rootfs_size != 0)
+    {
+        unsigned long long needed = (unsigned long long)rootfs_size + 16ull * 1024ull * 1024ull;
+        if (target < needed)
+            target = needed;
+    }
+
+    if (free_bytes > 8ull * 1024ull * 1024ull &&
+        target > free_bytes - 8ull * 1024ull * 1024ull)
+        target = free_bytes - 8ull * 1024ull * 1024ull;
+
+    if (target < (unsigned long long)FS_RAM_LBAS * 512ull)
+        target = (unsigned long long)FS_RAM_LBAS * 512ull;
+
+    if (target > (unsigned long long)FS_RAM_MAX_CHUNKS * FS_RAM_CHUNK_BYTES)
+        target = (unsigned long long)FS_RAM_MAX_CHUNKS * FS_RAM_CHUNK_BYTES;
+
+    while (allocated + FS_RAM_CHUNK_BYTES <= target &&
+           fs_ram_chunk_count < FS_RAM_MAX_CHUNKS)
+    {
+        unsigned char* mem = (unsigned char*)fs_mem_alloc(FS_RAM_CHUNK_BYTES);
+
+        if (mem == 0)
+            break;
+
+        if (fs_ram_add_chunk(mem) != 0)
         {
-            unsigned long bytes = (unsigned long)mb_sizes[k] * 1024ul * 1024ul;
-            unsigned char* mem = (unsigned char*)fs_mem_alloc(bytes);
-
-            if (mem != 0)
-            {
-                fs_ram_disk = mem;
-                fs_ram_lbas = (unsigned int)(bytes / 512ul);
-                fresh = 1;
-                break;
-            }
+            fs_mem_free(mem, FS_RAM_CHUNK_BYTES);
+            break;
         }
+
+        allocated += FS_RAM_CHUNK_BYTES;
     }
 
-    if (!fresh)
-    {
-        for (unsigned long i = 0; i < (unsigned long)fs_ram_lbas * 512ul; i++)
-            fs_ram_disk[i] = 0;
-    }
+    /* Borrow the boot module's physical pages as the tail of the RAM disk.
+     * The rootfs installer reads from this region and writes file data into
+     * the lower (freshly allocated) region, so the source is not overwritten
+     * before it is consumed. */
+    rootfs_windows = (rootfs_size + FS_RAM_CHUNK_BYTES - 1u) / FS_RAM_CHUNK_BYTES + 1u;
+    if (rootfs_ptr != 0 && rootfs_size != 0 &&
+        fs_ram_chunk_count + rootfs_windows <= FS_RAM_MAX_CHUNKS)
+        (void)fs_ram_add_region((unsigned char*)rootfs_ptr, rootfs_size, 0);
+
+    if (fs_ram_chunk_count == 0)
+        fs_ram_use_static(static_chunks);
 }
 
 void fs_live_init(void)

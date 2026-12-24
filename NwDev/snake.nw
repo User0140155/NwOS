@@ -1,6 +1,6 @@
 #include <nwc.h>
 
-/* NwOS Snake - NwC 2.3.0 graphical port.
+/* NwOS Snake - NwC 2.3.1 graphical port.
  * Arrow keys steer, ESC quits. Eat food to grow. */
 
 1A main() {

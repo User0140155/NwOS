@@ -26,7 +26,7 @@ make -j"$(nproc)"
 
 The Makefile creates a GRUB 2 Multiboot2 ISO for BIOS and x86-64 UEFI. It also creates a standalone GRUB UEFI EFI System Partition image for the NwOS installer. It does not install a bootloader on the host system.
 
-The 2.3.0 image includes the NwGUI 2 desktop, the JPEG/PNG viewer, the NwDoom demo and other `.nwo` graphics demos from `sys/rootfs/`. The installer can use English, Russian or Ukrainian; the choice is saved in `/sys/sys.conf` and kept on later boots. The kernel's physical-memory manager is capped at 512 GB (`0x8000000000`); the QEMU test configuration still uses 192 MB of RAM.
+The 2.3.1 image includes the NwGUI 2 desktop, the JPEG/PNG viewer, the NwDoom demo and other `.nwo` graphics demos from `sys/rootfs/`. The installer can use English, Russian or Ukrainian; the choice is saved in `/sys/sys.conf` and kept on later boots. The kernel's physical-memory manager is capped at 512 GB (`0x8000000000`); the QEMU test configuration still uses 192 MB of RAM.
 
 The image also contains the local package repository. Install the Python
 runtime and the game demos from the shell:

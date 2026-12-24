@@ -225,6 +225,7 @@ static uint8_t vm_save_out[VM_SAVE_W * VM_SAVE_H * 3u + 65536u];
 
 #include "../../../compiler/HolyC/g3d_ops.h"
 #include "../gfx3d.h"
+#include "../audio/game_sfx.h"
 
 /* command line arguments and byte-wise file reading for HolyC programs */
 #define VM_ARGS 8
@@ -4205,6 +4206,13 @@ int nwo_execute(
 
                     if (sub == G3D_ARGC)
                         result = vm_argc;
+                    else if (sub == G3D_TIME_MS)
+                        result = (int)timer_ms();
+                    else if (sub == G3D_SOUND)
+                    {
+                        if (!vm_pop(&vm, &v)) return -1;
+                        result = game_sfx_play(vm_to_int(&v));
+                    }
                     else if (sub == G3D_FOPEN)
                     {
                         char path[256];
@@ -4639,6 +4647,7 @@ int nwo_execute(
                 if (!vm_pop(&vm, &value))
                     return -1;
 
+                game_sfx_service();
                 sleep((unsigned int)vm_to_int(&value));
 
                 break;

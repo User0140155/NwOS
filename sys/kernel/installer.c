@@ -18,16 +18,22 @@ static void installer_bytes_zero(unsigned char* p, unsigned int n)
 #define NWOS_MBR_PARTITION_COUNT 4
 #define NWOS_MBR_ALIGNMENT 2048u
 
-#define NWOS_EFI_PARTITION_SECTORS 14336u
+#define NWOS_EFI_MIN_PARTITION_SECTORS 14336u
+#define NWOS_EFI_MAX_PARTITION_SECTORS 1048576u
 #define NWOS_BIOS_BOOT_AREA_SECTORS 2048u
-#define NWOS_EFI_IMAGE_BYTES (NWOS_EFI_PARTITION_SECTORS * 512u)
+#define NWOS_EFI_IMAGE_BYTES (NWOS_EFI_MIN_PARTITION_SECTORS * 512u)
 #define NWOS_BIOS_BOOT_AREA_BYTES (NWOS_BIOS_BOOT_AREA_SECTORS * 512u)
 #define NWOS_MB2_INFO_MAX_SIZE (16u * 1024u * 1024u)
-#define NWOS_INSTALL_MODULE_MAX_SIZE (64u * 1024u * 1024u)
+#define NWOS_INSTALL_MODULE_MAX_SIZE (1024u * 1024u * 1024u)
+
+/* ESP size is derived from the size of the nwos-esp-image module at boot. */
+static unsigned int installer_esp_sectors = NWOS_EFI_MIN_PARTITION_SECTORS;
 
 #define NWOS_EFI_IMAGE_MODULE "nwos-esp-image"
 #define NWOS_BIOS_AREA_MODULE "nwos-bios-boot-area"
 #define NWOS_KERNEL_MODULE "nwos-kernel-image"
+
+static int installer_esp_image_valid(unsigned int size);
 
 static void installer_u64_to_text(unsigned long long value, char* out, int capacity);
 
@@ -270,7 +276,7 @@ static int installer_make_whole_disk_layout(unsigned int disk_sectors,
 {
     if (!layout || disk_sectors <= NWOS_MBR_ALIGNMENT ||
         disk_sectors - NWOS_MBR_ALIGNMENT <
-            NWOS_EFI_PARTITION_SECTORS + FS_MIN_SECTORS)
+            installer_esp_sectors + FS_MIN_SECTORS)
         return 0;
 
     installer_bytes_zero((unsigned char*)layout, sizeof(*layout));
@@ -904,9 +910,9 @@ static int installer_module_command_matches(const unsigned char* text,
     return i < capacity && text[i] == 0;
 }
 
-static int installer_find_multiboot_module(const char* wanted,
-                                            const unsigned char** data_out,
-                                            unsigned int* size_out)
+int installer_find_multiboot_module(const char* wanted,
+                                    const unsigned char** data_out,
+                                    unsigned int* size_out)
 {
     const unsigned char* mbi;
     unsigned int total_size;
@@ -1055,6 +1061,13 @@ static int installer_install_kernel_file(int drive_idx,
     return stored_size == kernel_size;
 }
 
+
+static int installer_esp_image_valid(unsigned int size)
+{
+    return size >= NWOS_EFI_IMAGE_BYTES &&
+           (size % 512u) == 0 &&
+           size / 512u <= NWOS_EFI_MAX_PARTITION_SECTORS;
+}
 
 static void installer_u64_to_text(unsigned long long value, char* out, int capacity)
 {
@@ -1359,11 +1372,13 @@ int installer_scratch_install(void)
         kernel_image_size == 0 ||
         !installer_find_multiboot_module(NWOS_EFI_IMAGE_MODULE,
                                          &esp_image, &esp_image_size) ||
-        esp_image_size != NWOS_EFI_IMAGE_BYTES)
+        !installer_esp_image_valid(esp_image_size))
     {
         print_error("Installer boot images are not available in this boot environment.\n");
         return 0;
     }
+
+    installer_esp_sectors = esp_image_size / 512u;
 
     ata_init();
     drive_idx = fs_drive_index_by_letter(letter);
@@ -1378,7 +1393,7 @@ int installer_scratch_install(void)
     if (!target) { print_error("Target disk not found.\n"); return 0; }
 
     {
-        unsigned int region_sectors = NWOS_EFI_PARTITION_SECTORS + FS_MIN_SECTORS;
+        unsigned int region_sectors = installer_esp_sectors + FS_MIN_SECTORS;
         int scan_status = installer_scan_mbr_layout(drive_idx, target->sectors,
                                                      region_sectors, &layout);
         if (scan_status != 1)
@@ -1398,12 +1413,12 @@ int installer_scratch_install(void)
         }
         {
             unsigned int region_capacity = installer_region_capacity(&layout, efi_start);
-            if (region_capacity <= NWOS_EFI_PARTITION_SECTORS + FS_MIN_SECTORS)
+            if (region_capacity <= installer_esp_sectors + FS_MIN_SECTORS)
             {
                 print_error("Selected region is too small.\n");
                 return 0;
             }
-            required_sectors = region_capacity - NWOS_EFI_PARTITION_SECTORS;
+            required_sectors = region_capacity - installer_esp_sectors;
         }
     }
 
@@ -1421,8 +1436,8 @@ int installer_scratch_install(void)
         unsigned int partition_starts[2];
         unsigned int partition_sizes[2];
         unsigned char partition_types[2];
-        unsigned int nwfs_start = efi_start + NWOS_EFI_PARTITION_SECTORS;
-        partition_starts[0] = efi_start; partition_sizes[0] = NWOS_EFI_PARTITION_SECTORS; partition_types[0] = NWOS_EFI_PARTITION_TYPE;
+        unsigned int nwfs_start = efi_start + installer_esp_sectors;
+        partition_starts[0] = efi_start; partition_sizes[0] = installer_esp_sectors; partition_types[0] = NWOS_EFI_PARTITION_TYPE;
         partition_starts[1] = nwfs_start; partition_sizes[1] = required_sectors; partition_types[1] = NWOS_MBR_PARTITION_TYPE;
 
         if (installer_add_mbr_partitions(drive_idx, &layout, partition_starts, partition_sizes, partition_types, 2, bios_area) != 0)
@@ -1516,7 +1531,7 @@ void installer(void)
     installer_completed = 0;
     clear();
     if (required_sectors == 0 ||
-        required_sectors > 0xFFFFFFFFu - NWOS_EFI_PARTITION_SECTORS)
+        required_sectors > 0xFFFFFFFFu - installer_esp_sectors)
     {
         print_error(ui_str(UI_I_LAYOUT_SIZE_INVALID));
         installer_cancelled = 1;
@@ -1655,7 +1670,7 @@ void installer(void)
         (!update_existing &&
          (!installer_find_multiboot_module(NWOS_EFI_IMAGE_MODULE,
                                            &esp_image, &esp_image_size) ||
-          esp_image_size != NWOS_EFI_IMAGE_BYTES)))
+          !installer_esp_image_valid(esp_image_size))))
     {
         fb_clear(COLOR_BLUE);
         gui_draw_window(x, y, w, h, ui_str(UI_I_IMAGE_FAIL));
@@ -1667,6 +1682,9 @@ void installer(void)
         (void)keyboard_getkey();
         goto install_cancel;
     }
+
+    installer_esp_sectors = update_existing
+        ? existing_esp_sectors : esp_image_size / 512u;
 
     if (!update_existing)
     {
@@ -1837,7 +1855,7 @@ void installer(void)
         }
 
         selected_start = NWOS_MBR_ALIGNMENT;
-        fs_start = selected_start + NWOS_EFI_PARTITION_SECTORS;
+        fs_start = selected_start + installer_esp_sectors;
         required_sectors = target->sectors - fs_start;
         region_sectors = target->sectors - selected_start;
         if (required_sectors < FS_MIN_SECTORS)
@@ -1845,7 +1863,7 @@ void installer(void)
     }
     else
     {
-        region_sectors = NWOS_EFI_PARTITION_SECTORS + FS_MIN_SECTORS;
+        region_sectors = installer_esp_sectors + FS_MIN_SECTORS;
         int scan_status = installer_scan_mbr_layout(sel, target->sectors,
                                                      region_sectors, &layout);
         if (scan_status != 1)
@@ -1924,16 +1942,16 @@ void installer(void)
 
         unsigned int region_capacity =
             installer_region_capacity(&layout, selected_start);
-        if (region_capacity <= NWOS_EFI_PARTITION_SECTORS + FS_MIN_SECTORS)
+        if (region_capacity <= installer_esp_sectors + FS_MIN_SECTORS)
             goto install_cancel;
 
-        unsigned int max_fs_sectors = region_capacity - NWOS_EFI_PARTITION_SECTORS;
+        unsigned int max_fs_sectors = region_capacity - installer_esp_sectors;
         unsigned int max_mib = max_fs_sectors / 2048u;
         if (!installer_read_partition_size(max_mib, &required_sectors))
             goto install_cancel;
 
-        region_sectors = NWOS_EFI_PARTITION_SECTORS + required_sectors;
-        fs_start = selected_start + NWOS_EFI_PARTITION_SECTORS;
+        region_sectors = installer_esp_sectors + required_sectors;
+        fs_start = selected_start + installer_esp_sectors;
 
         if (!installer_verify_blank_region(sel, selected_start, region_sectors))
         {
@@ -1975,7 +1993,7 @@ void installer(void)
     gui_draw_text(x + 24, y + 135, ui_str(UI_REVIEW_EFI_SIZE), COLOR_DARK_GRAY);
     {
         char size_buf[32];
-        format_size_buf((unsigned long long)NWOS_EFI_PARTITION_SECTORS * 512ULL,
+        format_size_buf((unsigned long long)installer_esp_sectors * 512ULL,
                         size_buf, sizeof(size_buf));
         gui_draw_text(x + 280, y + 135, size_buf, COLOR_BLACK);
     }
@@ -1985,7 +2003,7 @@ void installer(void)
         {
             char number[24];
             installer_u64_to_text((unsigned long long)selected_start +
-                                  NWOS_EFI_PARTITION_SECTORS,
+                                  installer_esp_sectors,
                                   number, sizeof(number));
             gui_draw_text(x + 280, y + 175, number, COLOR_BLACK);
         }
@@ -2034,7 +2052,7 @@ void installer(void)
     }
 
     fs_start = update_existing ? existing_fs_start :
-               selected_start + NWOS_EFI_PARTITION_SECTORS;
+               selected_start + installer_esp_sectors;
 
     if (installer_find_multiboot_module(NWOS_BIOS_AREA_MODULE,
                                         &bios_area, &bios_area_size) &&
@@ -2048,7 +2066,7 @@ void installer(void)
     unsigned char partition_types[2];
     int partition_count = 1;
     partition_starts[0] = selected_start;
-    partition_sizes[0] = NWOS_EFI_PARTITION_SECTORS;
+    partition_sizes[0] = installer_esp_sectors;
     partition_types[0] = NWOS_EFI_PARTITION_TYPE;
     if (!update_existing)
     {

@@ -1,7 +1,8 @@
 /*
  * CPU rasterizer used by HolyC (Tri3D, Camera3D, DrawMesh, Show3D ...).
  * Renders at 640x360 and stretches the image to the screen.
- * Colors are 0xRRGGBB; adding 0x1000000 gives a speckled surface (foliage).
+ * Colors are 0xRRGGBB; adding 0x1000000 gives a speckled surface (foliage),
+ * adding 0x2000000 switches the sun shading off.
  */
 #include <stdint.h>
 #include "gfx3d.h"
@@ -12,6 +13,7 @@
 #define G3D_FOCAL    330.0f     /* about 88 degrees horizontal */
 #define G3D_NEAR     4.0f
 #define G3D_SPECKLE  0x1000000u
+#define G3D_FLAT     0x2000000u /* keep the colour as given, no sun shading */
 
 extern void fb_blit_scaled(const uint32_t* src, int w, int h);
 
@@ -65,6 +67,7 @@ static uint32_t g3d_shade(const V3* p, uint32_t color)
     float d, k;
     uint32_t r, g, b;
 
+    if (color & G3D_FLAT) return color & ~G3D_FLAT;
     if (len <= 0.0f) return color;
     if (nz < 0.0f) { nx = -nx; ny = -ny; nz = -nz; }   /* two sided */
     d = (nx * -0.50f + ny * 0.33f + nz * 0.80f) * g3d_inv_sqrt(len);

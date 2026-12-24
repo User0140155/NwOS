@@ -358,7 +358,7 @@
     call dicon(4, 24, 376, 8, c, "Settings");
     call dicon(5, 24, 464, 7, c, "Monitor");
     call tx(1010, 630, 0x00FFFFFF, "NwGUI 2");
-    call tx(1010, 650, 0x00D0ECFF, "NwOS 2.3.0");
+    call tx(1010, 650, 0x00D0ECFF, "NwOS 2.3.1");
 }
 
 // ---------- taskbar (Windows 7 style) ----------

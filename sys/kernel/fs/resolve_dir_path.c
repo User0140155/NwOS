@@ -1,6 +1,6 @@
 #include "nwos_internal.h"
 
-uint16_t fs_removed[MAX_FILES];
+uint16_t fs_removed[FS_REMOVED_MAX];
 int fs_removed_count = 0;
 
 int fs_entry_hidden(int index)

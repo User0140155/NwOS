@@ -33,6 +33,23 @@
 #define KEY_LEFT     261
 #define KEY_RIGHT    262
 
+// Snd() ids: 0 = silence, 8..17 = C major pentatonic notes (C4..A5)
+#define SOUND_REST   0
+#define SOUND_ONE    8
+#define SOUND_TWO    9
+#define SOUND_THREE  10
+#define SOUND_FOUR   11
+#define SOUND_FIVE   12
+#define SOUND_SIX    13
+#define SOUND_SEVEN  14
+#define SOUND_EIGHT  15
+#define SOUND_NINE   16
+#define SOUND_TEN    17
+#define SOUND_COUNT  10
+
+#define MUSIC_GAP_MIN 90         // ms between random notes
+#define MUSIC_GAP_VAR 61         // + 0..60 -> 90..150 ms
+
 #define SINE(a)      (Sin(Wrap(a)))
 #define COSINE(a)    (Cos(Wrap(a)))
 

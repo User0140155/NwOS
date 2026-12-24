@@ -100,9 +100,13 @@ enum {
     TERM_COLOR_WHITE = 0x0F
 };
 
-#define MAX_FILES 64
+/* Directory entry indices are stored as uint16_t (slot 0 is the root). */
+#define MAX_FILES 65536
+#define FS_DIR_MAX_ENTRIES 65536
+#define FS_REMOVED_MAX 256
+#define FS_MAX_PATH_DEPTH 128
 #define MAX_FILENAME 32
-#define MAX_FILE_SIZE 20480
+#define MAX_FILE_SIZE (256u * 1024u * 1024u)
 
 #define FS_TYPE_FILE 0
 #define FS_TYPE_DIR  1
@@ -212,6 +216,10 @@ typedef struct
 #define MENU_INNER 34
 
 #define FS_RAM_LBAS 8192
+#define FS_RAM_CHUNK_SHIFT 20
+#define FS_RAM_CHUNK_BYTES (1u << FS_RAM_CHUNK_SHIFT)
+#define FS_RAM_CHUNK_SECTORS (FS_RAM_CHUNK_BYTES / 512u)
+#define FS_RAM_MAX_CHUNKS 2048u
 #define SCRIPT_VAR_NAME       32
 #define SCRIPT_VAR_VALUE      128
 #define SCRIPT_LINE_MAX       256
@@ -357,7 +365,8 @@ extern char cmd_history[MAX_HISTORY_COMMANDS][MAX_CMD_LENGTH];
 extern int fs_current_drive;
 extern int fs_quiet;
 extern int fs_ram_mode;
-extern uint16_t fs_removed[MAX_FILES];
+extern int fs_dir_deferred;
+extern uint16_t fs_removed[FS_REMOVED_MAX];
 extern int script_command_failed;
 
 void terminal_new_line(void);
@@ -782,5 +791,25 @@ int installer_read_setup_field(const char* title, const char* prompt, char* outp
 int installer_read_secret_field(const char* title, const char* prompt, char* output, int capacity, const char* hint);
 void installer_setup_error(const char* message);
 int installer_choose_login_requirement(void);
+int installer_find_multiboot_module(const char* wanted,
+                                    const unsigned char** data_out,
+                                    unsigned int* size_out);
+
+typedef struct {
+    const unsigned char* pos;
+    const unsigned char* end;
+    unsigned int remaining;
+} fs_rootfs_iter_t;
+
+int fs_rootfs_open(fs_rootfs_iter_t* it);
+int fs_rootfs_next(fs_rootfs_iter_t* it, char* path_out,
+                   unsigned int path_cap,
+                   const unsigned char** data_out, unsigned int* size_out);
+
+extern unsigned int fs_ram_chunk_count;
+void fs_ram_reset(void);
+int  fs_ram_add_chunk(unsigned char* ptr);
+int  fs_ram_add_region(unsigned char* ptr, unsigned int bytes, int owned);
+void fs_ram_use_static(unsigned int chunk_count);
 
 #endif

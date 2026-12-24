@@ -1,1 +1,1 @@
-qemu-img create -f raw img/disk.img 40M
+qemu-img create -f raw img/disk.img 500M

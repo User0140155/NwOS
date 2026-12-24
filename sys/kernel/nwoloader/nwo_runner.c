@@ -1,3 +1,4 @@
+#include "../audio/game_sfx.h"
 #include "../nwo_loader.h"
 #include "nwo_vm.h"
 #include "nwo_native.h"
@@ -303,6 +304,7 @@ void nwo_run_argv(const char* filename, int argc, const char* const* argv)
     result = nwo_execute(&program);
     cancelled = nwo_vm_cancelled();
     nwo_vm_cancel_end();
+    game_sfx_stop();   /* also after Ctrl+C */
     /* keys pressed while the program ran must not land on the shell line */
     for (int i = 0; i < 64 && keyboard_pollkey() != 0; i++) { }
 

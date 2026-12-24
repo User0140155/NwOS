@@ -10,10 +10,29 @@ void fs_read(const char* name)
         return;
     }
 
-    static unsigned char buffer[MAX_FILE_SIZE];
+    static unsigned char small_buffer[65536];
+    unsigned char* buffer = small_buffer;
+    unsigned int capacity = sizeof(small_buffer);
+    unsigned int size = directory[index].size;
 
-    if (!fs_read_text(directory[index].name, (char*)buffer, sizeof(buffer)))
+    if (size >= MAX_FILE_SIZE)
+        size = MAX_FILE_SIZE - 1;
+
+    if (size + 1 > capacity)
     {
+        unsigned char* large = (unsigned char*)fs_mem_alloc(size + 1);
+
+        if (large != 0)
+        {
+            buffer = large;
+            capacity = size + 1;
+        }
+    }
+
+    if (!fs_read_text(directory[index].name, (char*)buffer, capacity))
+    {
+        if (buffer != small_buffer)
+            fs_mem_free(buffer, capacity);
         print_error("Read error.\n");
         return;
     }
@@ -27,6 +46,9 @@ void fs_read(const char* name)
     putchar_os('\n');
 
     print_title("--- END ---\n\n");
+
+    if (buffer != small_buffer)
+        fs_mem_free(buffer, capacity);
 }
 
 void fs_edit(const char* name, const char* text)

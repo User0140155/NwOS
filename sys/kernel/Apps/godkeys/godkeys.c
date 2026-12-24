@@ -1,4 +1,3 @@
-/* F7 random words and the Shift+F7 song, in the spirit of TempleOS. */
 #include "nwos_internal.h"
 #include "audio/audio.h"
 #include "words_data.h"

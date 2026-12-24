@@ -21,7 +21,8 @@ static const char* const nw_song_lines[] =
     "round and round",
     "hold on",
     "my little system",
-    "yeah yeah"
+    "yeah yeah",
+    "last fish"
 };
 
 /* frequencies in Hz: C major pentatonic, two octaves */

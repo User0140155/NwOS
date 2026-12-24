@@ -36,14 +36,20 @@ void fs_load(void)
 
     count = fs_sb.dir_size / (unsigned int)sizeof(DirEntry);
 
-    if (count == 0)
+    if (count == 0 || count > FS_DIR_MAX_ENTRIES)
         return;
 
-    if (fs_dir_reserve((int)count + 64) != 0)
     {
-        print_error("Warning: not enough memory for the directory.\n");
-        fs_sb_ok = 0;
-        return;
+        int reserve = (int)count + 64;
+        if (reserve > FS_DIR_MAX_ENTRIES)
+            reserve = FS_DIR_MAX_ENTRIES;
+
+        if (fs_dir_reserve(reserve) != 0)
+        {
+            print_error("Warning: not enough memory for the directory.\n");
+            fs_sb_ok = 0;
+            return;
+        }
     }
 
     if (fs_chain_read(fs_sb.dir_first, 0, (unsigned char*)directory,
@@ -72,7 +78,7 @@ void fs_save_directory(void)
     unsigned int first;
 
     if (!fs_ram_mode && ata_drive_count() == 0) return;
-    if (!fs_sb_ok) return;
+    if (!fs_sb_ok || fs_dir_deferred) return;
 
     for (int i = 0; i < fs_dir_cap; i++)
     {

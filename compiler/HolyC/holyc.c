@@ -87,6 +87,9 @@ static const char* hc_strstr(const char* hay, const char* needle){ if(!hay||!nee
 #define OP_JUMP_IF_ZERO 0x81
 #define OP_JUMP_IF_NOT_ZERO 0x82
 #define OP_HALT         0xFF
+#define OP_DECLARE_ARR  0x23
+#define OP_LOAD_ARR     0x24
+#define OP_STORE_ARR    0x25
 
 #define OP_ABS          0x01
 #define OP_SQRT         0x02
@@ -689,6 +692,7 @@ static int hc_emit_extra_builtin(HCCompiler* c, const char* name, int argc)
             {"GrHeight",0,G3D_HEIGHT},
             {"ArgCount",0,G3D_ARGC},         {"ArgStr",1,G3D_ARGSTR},
             {"FOpen",1,G3D_FOPEN},           {"FByte",1,G3D_FBYTE},
+            {"Snd",1,G3D_SOUND},             {"TimeMs",0,G3D_TIME_MS},
         };
         for (unsigned i=0;i<sizeof(g3d)/sizeof(g3d[0]);i++) {
             if (strcmp(name,g3d[i].name)!=0) continue;
@@ -766,6 +770,45 @@ static void hc_parse_print_format(HCCompiler* c)
     buf[bi]='\0';
     if (bi>0) { hc_emit_string(c,buf); hc_emit_byte(c,OP_OUT); }
     while (hc_accept(c, HC_TOK_COMMA)) { hc_parse_expression(c); hc_emit_byte(c, OP_POP); }
+}
+
+/* Global arrays ("I64 a[10];" outside any function) live in the VM array pool. */
+static int hc_find_array(HCCompiler* c, const char* name)
+{
+    int slot = hc_find_sym(c, name, 0);
+    if (slot < 0 || !c->syms[slot].is_array) return -1;
+    return slot;
+}
+
+/* name[i] = v;  name[i] += v;  name[i] -= v;  name[i]++;  name[i]--;
+   The "[" is the current token. */
+static void hc_parse_array_statement(HCCompiler* c, int slot)
+{
+    hc_advance(c);
+    HCLexer lex = c->lex; HCToken cur = c->cur; HCToken prev = c->prev;
+    hc_parse_expression(c);                               /* index */
+    hc_expect(c, HC_TOK_RBRACKET, "']'");
+
+    unsigned char op = 0;
+    int one = 0;
+    if (hc_check(c, HC_TOK_PLUSEQ)) op = OP_ADD;
+    else if (hc_check(c, HC_TOK_MINUSEQ)) op = OP_SUB;
+    else if (hc_check(c, HC_TOK_PLUSPLUS)) { op = OP_ADD; one = 1; }
+    else if (hc_check(c, HC_TOK_MINUSMINUS)) { op = OP_SUB; one = 1; }
+    else if (!hc_check(c, HC_TOK_ASSIGN)) { hc_set_error(c, "expected assignment to array element"); return; }
+
+    if (op) {   /* parse the index a second time to read the old value */
+        c->lex = lex; c->cur = cur; c->prev = prev;
+        hc_parse_expression(c);
+        hc_expect(c, HC_TOK_RBRACKET, "']'");
+        hc_emit_byte(c, OP_LOAD_ARR); hc_emit_u32(c, (unsigned int)slot);
+    }
+    hc_advance(c);                                        /* the operator */
+    if (one) hc_emit_int(c, 1);
+    else hc_parse_expression(c);
+    if (op) hc_emit_byte(c, op);
+    hc_emit_byte(c, OP_STORE_ARR); hc_emit_u32(c, (unsigned int)slot);
+    hc_expect(c, HC_TOK_SEMI, "';'");
 }
 
 static void hc_parse_primary(HCCompiler* c)
@@ -874,6 +917,16 @@ static void hc_parse_primary(HCCompiler* c)
                 fi = hc_add_func(c, name, 1);
             }
             hc_emit_call(c, fi, (unsigned int)argc);
+            return;
+        }
+
+        if (hc_check(c, HC_TOK_LBRACKET)) {
+            int arr = hc_find_array(c, name);
+            if (arr < 0) { hc_set_error(c, "'%s' is not a global array", name); return; }
+            hc_advance(c);
+            hc_parse_expression(c);
+            hc_expect(c, HC_TOK_RBRACKET, "']'");
+            hc_emit_byte(c, OP_LOAD_ARR); hc_emit_u32(c, (unsigned int)arr);
             return;
         }
 
@@ -1211,6 +1264,10 @@ static void hc_parse_statement(HCCompiler* c)
         HCLexer saved_lex = c->lex; HCToken saved_cur = c->cur; HCToken saved_prev = c->prev;
         char name[HC_MAX_NAME]; strncpy(name,c->cur.text,HC_MAX_NAME-1); name[HC_MAX_NAME-1]='\0';
         hc_advance(c);
+        if (hc_check(c, HC_TOK_LBRACKET) && hc_find_array(c, name) >= 0) {
+            hc_parse_array_statement(c, hc_find_array(c, name));
+            return;
+        }
         if (hc_accept(c, HC_TOK_ASSIGN)) {
             hc_parse_expression(c); hc_emit_slot_store(c,name); hc_expect(c, HC_TOK_SEMI,"';'"); return;
         }
@@ -1566,9 +1623,11 @@ static void hc_emit_main_wrapper(HCCompiler* c, int user_main)
     hc_emit_byte(c, 4); hc_emit_byte(c,'m'); hc_emit_byte(c,'a'); hc_emit_byte(c,'i'); hc_emit_byte(c,'n');
     hc_emit_byte(c, 0); hc_emit_byte(c, 0);
     for (int i=0;i<c->gslot_count;i++) {
-        hc_emit_byte(c, OP_DECLARE);
+        const HCSymbol* s = &c->syms[c->gslot[i]];
+        hc_emit_byte(c, s->is_array ? OP_DECLARE_ARR : OP_DECLARE);
         hc_emit_u32(c, (unsigned int)c->gslot[i]);
-        hc_emit_byte(c, c->syms[c->gslot[i]].type);
+        hc_emit_byte(c, s->type);
+        if (s->is_array) hc_emit_u32(c, s->array_size);
     }
     for (int i=0;i<c->ginit_count;i++) {
         hc_emit_byte(c, OP_CALL); hc_emit_u32(c, (unsigned int)c->ginit[i]); hc_emit_u32(c, 0);
@@ -1607,6 +1666,19 @@ static void hc_parse_toplevel(HCCompiler* c)
             hc_advance(c);
             int slot = hc_add_sym(c, gname, 0 , hc_type_byte_from_tok(tt));
             if (slot >= 0 && c->gslot_count < 256) c->gslot[c->gslot_count++] = slot;
+            if (hc_accept(c, HC_TOK_LBRACKET)) {
+                if (!hc_check(c, HC_TOK_NUMBER) || c->cur.num < 1 || c->cur.num > 4096) {
+                    hc_set_error(c, "array size must be a number from 1 to 4096");
+                    return;
+                }
+                if (slot >= 0) {
+                    c->syms[slot].is_array = 1;
+                    c->syms[slot].array_size = (unsigned int)c->cur.num;
+                }
+                hc_advance(c);
+                hc_expect(c, HC_TOK_RBRACKET, "']'");
+                continue;
+            }
             if (hc_accept(c, HC_TOK_ASSIGN)) {
                 /* initializer: compiled as a tiny synthetic function that the
                    main wrapper calls once at startup */

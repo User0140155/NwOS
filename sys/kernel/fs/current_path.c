@@ -3,11 +3,11 @@
 static char fs_path_buf[256];
 const char* fs_current_path(void)
 {
-    char stack[MAX_FILES][MAX_FILENAME];
+    char stack[FS_MAX_PATH_DEPTH][MAX_FILENAME];
     int depth = 0;
     int stop = fs_view_root;
     int cur   = current_dir;
-    while (cur != stop && cur != 0 && depth < MAX_FILES)
+    while (cur != stop && cur != 0 && depth < FS_MAX_PATH_DEPTH)
     {
         strcpy(stack[depth], directory[cur].name);
         depth++;

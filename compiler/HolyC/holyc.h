@@ -8,7 +8,7 @@
 #define HC_MAX_PARAMS 16
 #define HC_MAX_FUNCS 128
 #define HC_MAX_VARS 768
-#define HC_MAX_FIXUPS 512
+#define HC_MAX_FIXUPS 2048
 #define HC_MAX_STR 1024
 #define HC_MAX_CALLFIX 2048
 
