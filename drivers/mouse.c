@@ -26,6 +26,7 @@ static int mouse_max_x = 639;
 static int mouse_max_y = 399;
 static int mouse_button_state = 0;
 static int mouse_cycle = 0;
+static int usb_button_state = 0;
 static unsigned char mouse_packet[3];
 
 static unsigned char ps2_inb(unsigned short port)
@@ -110,6 +111,26 @@ void mouse_set_state(int x, int y, int buttons)
     mouse_button_state = buttons & 0x07;
 }
 
+/* Relative movement from a USB HID mouse; positive dy is downwards. */
+void mouse_usb_report(int dx, int dy, int buttons)
+{
+    int x = mouse_pos_x + dx;
+    int y = mouse_pos_y + dy;
+
+    if (x < 0)
+        x = 0;
+    if (y < 0)
+        y = 0;
+    if (x > mouse_max_x)
+        x = mouse_max_x;
+    if (y > mouse_max_y)
+        y = mouse_max_y;
+
+    mouse_pos_x = x;
+    mouse_pos_y = y;
+    usb_button_state = buttons & 0x07;
+}
+
 void mouse_set_buttons(int buttons)
 {
     mouse_button_state = buttons & 0x07;
@@ -131,7 +152,12 @@ void mouse_init(void)
     mouse_button_state = 0;
     mouse_set_bounds((int)width, (int)height);
 
-    while (ps2_inb(PS2_STATUS_PORT) & PS2_STATUS_OUTPUT)
+    /* No i8042 (common with USB-only desktops): every bit reads as set. */
+    if (ps2_inb(PS2_STATUS_PORT) == 0xFF)
+        return;
+
+    /* Bounded: a stuck controller must never hang the kernel. */
+    for (int i = 0; i < 64 && (ps2_inb(PS2_STATUS_PORT) & PS2_STATUS_OUTPUT); i++)
         (void)ps2_inb(PS2_DATA_PORT);
 
     ps2_wait_input();
@@ -169,7 +195,8 @@ void mouse_init(void)
     mouse_write(PS2_MOUSE_ENABLE);
     mouse_read_ack();
 
-    while (ps2_inb(PS2_STATUS_PORT) & PS2_STATUS_OUTPUT)
+    /* Bounded: a stuck controller must never hang the kernel. */
+    for (int i = 0; i < 64 && (ps2_inb(PS2_STATUS_PORT) & PS2_STATUS_OUTPUT); i++)
         (void)ps2_inb(PS2_DATA_PORT);
 
     mouse_cycle = 0;
@@ -224,9 +251,12 @@ int mouse_poll(void)
 {
     int updated = 0;
 
-    while (ps2_inb(PS2_STATUS_PORT) & PS2_STATUS_OUTPUT)
+    for (int i = 0; i < 64; i++)
     {
-        if (!(ps2_inb(PS2_STATUS_PORT) & PS2_STATUS_AUX))
+        unsigned char status = ps2_inb(PS2_STATUS_PORT);
+
+        if (status == 0xFF || !(status & PS2_STATUS_OUTPUT) ||
+            !(status & PS2_STATUS_AUX))
             break;
 
         mouse_handle_byte(ps2_inb(PS2_DATA_PORT));
@@ -253,7 +283,7 @@ int mouse_buttons(void)
     int buttons;
 
     mouse_poll();
-    buttons = mouse_button_state;
+    buttons = mouse_button_state | usb_button_state;
     touchpad_clear_tap();
 
     return buttons;

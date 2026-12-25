@@ -55,17 +55,6 @@ to compile File you need:
 
 learn NwC (tutorial file: NWCTutorial)
 
-## Games
-- 1.Guess Number
-- 2.Word Game
-- 3.Rock Paper Scissors
-- 4.Coin Flip
-- 5.Dice
-- 6.Higher / Lower
-- 7.Math Quiz
-- 8.Hangman
-- 9.Tic Tac Toe
-
 ## Language
 The installer offers English, Russian and Ukrainian (keys `1`, `2`, `3`).
 The selection is stored in `/sys/sys.conf` as `lang=en|ru|uk` and applies to

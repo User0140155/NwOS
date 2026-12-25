@@ -12,6 +12,7 @@ int mouse_x(void);
 int mouse_poll(void);
 void mouse_handle_byte(unsigned char byte);
 void mouse_init(void);
+void mouse_usb_report(int dx, int dy, int buttons);
 void mouse_set_buttons(int buttons);
 void mouse_set_state(int x, int y, int buttons);
 void mouse_set_bounds(int width, int height);

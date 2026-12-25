@@ -11,6 +11,7 @@ unsigned char bcd_to_bin(unsigned char value) {
 void reboot(void)
 {
     unsigned char status;
+    unsigned int tries = 0;
 
     do
     {
@@ -20,7 +21,7 @@ void reboot(void)
             : "d"((unsigned short)0x64)
         );
     }
-    while (status & 0x02);
+    while ((status & 0x02) && ++tries < 100000u);
 
     __asm__ volatile (
         "outb %%al, %%dx"

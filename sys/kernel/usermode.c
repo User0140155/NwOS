@@ -1089,8 +1089,8 @@ static uint64_t native_sys_uname(uint64_t address)
 
     native_copy_string(uts + 0 * 65, 65, "NwOS");
     native_copy_string(uts + 1 * 65, 65, "nwos");
-    native_copy_string(uts + 2 * 65, 65, "2.3.1");
-    native_copy_string(uts + 3 * 65, 65, "NwOS 2.3.1");
+    native_copy_string(uts + 2 * 65, 65, "2.4.0");
+    native_copy_string(uts + 3 * 65, 65, "NwOS 2.4.0");
     native_copy_string(uts + 4 * 65, 65, "x86_64");
     native_copy_string(uts + 5 * 65, 65, "(none)");
 

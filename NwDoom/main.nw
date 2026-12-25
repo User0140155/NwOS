@@ -1,6 +1,6 @@
 #include <nwc.h>
 
-/* NwDoom - modular first-person demo for NwOS 2.3.1.
+/* NwDoom - modular first-person demo for NwOS 2.4.0.
  * State lives here; other modules reach it with `global`.
  * Controls: arrows move/turn, SPACE fires the shotgun, ESC exits.
  */

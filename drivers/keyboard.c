@@ -91,7 +91,19 @@ static uint8_t ps2_set2_break;
 static uint8_t ps2_set2_extended;
 static volatile int ps2_seen_data;
 static volatile int ps2_init_responded;
-static uint8_t usb_previous_keys[6];
+#define USB_SOURCES 128u                       /* controllers * keyboards */
+static uint8_t usb_previous_keys[USB_SOURCES][6];
+static uint8_t usb_source_modifiers[USB_SOURCES];
+#define USB_REPEAT_DELAY_MS 500ull
+#define USB_REPEAT_RATE_MS  35ull
+static uint8_t repeat_usage;                   /* USB has no auto-repeat  */
+static uint32_t repeat_source;
+static unsigned long long repeat_at;
+#ifndef KEYBOARD_UNIT_TEST
+extern unsigned long long timer_ms(void);
+#else
+static unsigned long long timer_ms(void) { return 0; }
+#endif
 static uint8_t ps2_held[KEY_DELETE + 1];   /* indexed by key code */
 static uint8_t usb_caps_lock_state;
 static uint8_t usb_num_lock_state;
@@ -517,9 +529,18 @@ int keyboard_key_down(int key)
     else if (key == KEY_DOWN) usage = 0x51u;
     else if (key == KEY_UP) usage = 0x52u;
     if (!usage) return 0;
-    for (unsigned int i = 0; i < 6u; ++i)
-        if (usb_previous_keys[i] == usage) return 1;
+    for (unsigned int s = 0; s < USB_SOURCES; ++s)
+        for (unsigned int i = 0; i < 6u; ++i)
+            if (usb_previous_keys[s][i] == usage) return 1;
     return 0;
+}
+
+/* A key typed on PS/2 must not inherit modifiers from some USB device. */
+static void usb_forget_modifiers(void)
+{
+    for (unsigned int s=0;s<USB_SOURCES;++s) usb_source_modifiers[s]=0;
+    usb_modifiers_state=0;
+    keyboard_refresh_modifiers();
 }
 
 static int ps2_decode(uint8_t scancode)
@@ -544,6 +565,7 @@ static int ps2_decode(uint8_t scancode)
         if (code == 0x5B) { set_modifier(KEY_MOD_LSUPER, !released); return KEY_NONE; }
         if (code == 0x5C) { set_modifier(KEY_MOD_RSUPER, !released); return KEY_NONE; }
         if (released) return KEY_NONE;
+        usb_forget_modifiers();
         switch (code) {
         case 0x48:key=KEY_UP;break; case 0x50:key=KEY_DOWN;break;
         case 0x4B:key=KEY_LEFT;break; case 0x4D:key=KEY_RIGHT;break;
@@ -561,6 +583,7 @@ static int ps2_decode(uint8_t scancode)
     if (code == 0x1D) { set_modifier(KEY_MOD_LCTRL,!released); return KEY_NONE; }
     if (code == 0x38) { set_modifier(KEY_MOD_LALT,!released); return KEY_NONE; }
     if (released) return KEY_NONE;
+    usb_forget_modifiers();
     if (code == 0x3A) { caps_lock_state ^= 1u; return KEY_NONE; }
     if (code == 0x45) { num_lock_state ^= 1u; return KEY_NONE; }
     switch (code) {
@@ -750,7 +773,7 @@ static int usb_usage_to_key(uint8_t usage, uint8_t mods)
     case 0x2A:return KEY_BACKSPACE; case 0x2B:return KEY_TAB; case 0x2C:return ' ';
     case 0x2D:return shift?'_':'-'; case 0x2E:return shift?'+':'=';
     case 0x2F:return shift?'{':'['; case 0x30:return shift?'}':']';
-    case 0x31:return shift?'|':'\\'; case 0x32:return shift?'~':'`';
+    case 0x31:case 0x32:case 0x64:return shift?'|':'\\';
     case 0x33:return shift?':':';'; case 0x34:return shift?'"':'\'';
     case 0x35:return shift?'~':'`'; case 0x36:return shift?'<':',';
     case 0x37:return shift?'>':'.'; case 0x38:return shift?'?':'/';
@@ -782,10 +805,15 @@ static int usb_usage_to_key(uint8_t usage, uint8_t mods)
 }
 void keyboard_usb_hid_submit_boot_report(const uint8_t report[8])
 {
+    keyboard_usb_hid_submit_report_from(0u, report);
+}
+
+void keyboard_usb_hid_submit_report_from(uint32_t source, const uint8_t report[8])
+{
     uint64_t flags;
     uint8_t mods, keys[6];
     int rollover=0;
-    if (!report) return;
+    if (!report || source>=USB_SOURCES) return;
     flags=keyboard_irq_save();
     mods=report[0];
     for (unsigned int i=0;i<6u;++i) { keys[i]=report[2u+i]; if (keys[i]==1u) rollover=1; }
@@ -793,22 +821,36 @@ void keyboard_usb_hid_submit_boot_report(const uint8_t report[8])
     if (rollover) { keyboard_irq_restore(flags); return; }
 
     {
-        uint8_t translated_modifiers = usb_hid_modifiers_to_internal(mods);
-        if (translated_modifiers != usb_modifiers_state) {
-            usb_modifiers_state = translated_modifiers;
-            keyboard_refresh_modifiers();
-#ifndef KEYBOARD_UNIT_TEST
-            nw_entropy_add_keyboard_event(keyboard_read_tsc(),
-                                          0x200 | translated_modifiers);
-#endif
+        /* Modifiers come from this device's own report. When it presses a new
+           key, whatever another device or PS/2 claims to hold is dropped, so a
+           stuck or bogus source can never shift this keyboard. */
+        uint8_t own = usb_hid_modifiers_to_internal(mods);
+        int new_key = 0;
+        for (unsigned int i=0;i<6u;++i)
+            if (keys[i] && !usb_report_has_usage(keys[i],usb_previous_keys[source]))
+                new_key = 1;
+        if (new_key) {
+            ps2_modifiers_state = 0;
+            for (unsigned int s = 0; s < USB_SOURCES; ++s)
+                usb_source_modifiers[s] = 0;
         }
+        usb_source_modifiers[source] = own;
+        uint8_t all = 0;
+        for (unsigned int s = 0; s < USB_SOURCES; ++s)
+            all |= usb_source_modifiers[s];
+#ifndef KEYBOARD_UNIT_TEST
+        if (all != usb_modifiers_state)
+            nw_entropy_add_keyboard_event(keyboard_read_tsc(), 0x200 | all);
+#endif
+        usb_modifiers_state = all;
+        keyboard_refresh_modifiers();
     }
 
-    if (!usb_report_has_usage(0x39u,usb_previous_keys) && usb_report_has_usage(0x39u,keys))
+    if (!usb_report_has_usage(0x39u,usb_previous_keys[source]) && usb_report_has_usage(0x39u,keys))
 
         usb_caps_lock_state^=1u;
 
-    if (!usb_report_has_usage(0x53u,usb_previous_keys) && usb_report_has_usage(0x53u,keys))
+    if (!usb_report_has_usage(0x53u,usb_previous_keys[source]) && usb_report_has_usage(0x53u,keys))
 
         usb_num_lock_state^=1u;
 
@@ -818,15 +860,25 @@ void keyboard_usb_hid_submit_boot_report(const uint8_t report[8])
 
         int key;
 
-        if (!usage || usb_report_has_usage(usage,usb_previous_keys)) continue;
+        if (!usage || usb_report_has_usage(usage,usb_previous_keys[source])) continue;
 
         key=usb_usage_to_key(usage,usb_modifiers_state);
 
-        if (key!=KEY_NONE) queue_push(key);
+        if (key!=KEY_NONE) {
+            queue_push(key);
+            if (usage!=0x39u && usage!=0x53u && key!=3) {
+                repeat_usage=usage; repeat_source=source;
+                repeat_at=timer_ms()+USB_REPEAT_DELAY_MS;
+            }
+        }
 
     }
 
-    for (unsigned int i=0;i<6u;++i) usb_previous_keys[i]=keys[i];
+    if (repeat_usage && repeat_source==source &&
+        !usb_report_has_usage(repeat_usage,keys))
+        repeat_usage=0;
+
+    for (unsigned int i=0;i<6u;++i) usb_previous_keys[source][i]=keys[i];
 
     keyboard_irq_restore(flags);
 
@@ -853,7 +905,11 @@ void keyboard_init(void)
     ps2_seen_data=0;
     ps2_init_responded=0;
     usb_caps_lock_state=usb_num_lock_state=0;
-    for (unsigned int i=0;i<6u;++i) usb_previous_keys[i]=0;
+    for (unsigned int s=0;s<USB_SOURCES;++s) {
+        usb_source_modifiers[s]=0;
+        for (unsigned int i=0;i<6u;++i) usb_previous_keys[s][i]=0;
+    }
+    repeat_usage=0;
     keyboard_irq_restore(flags);
     ps2_init_responded=ps2_controller_init();
 
@@ -869,14 +925,17 @@ void cursor_service(void);
 int keyboard_pollkey(void) {
     int key;
     uint8_t event_modifiers=0;
-    static unsigned int xhci_retry = 0;
-    if (!xhci_keyboard_ready() && (++xhci_retry & 255u) == 0) (void)xhci_init();
     xhci_poll();
     {
         uint64_t flags=keyboard_irq_save();
 #ifndef KEYBOARD_UNIT_TEST
         ps2_poll_input();
 #endif
+        if (repeat_usage && queue_is_empty() && timer_ms()>=repeat_at) {
+            int again=usb_usage_to_key(repeat_usage,usb_modifiers_state);
+            if (again!=KEY_NONE) queue_push(again);
+            repeat_at=timer_ms()+USB_REPEAT_RATE_MS;
+        }
         key=queue_pop(&event_modifiers);
         if (key != KEY_NONE)
             last_event_modifiers = event_modifiers;

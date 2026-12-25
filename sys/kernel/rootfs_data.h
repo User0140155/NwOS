@@ -3,6 +3,6 @@
 #define ROOTFS_DATA_H
 
 /* The rootfs payload itself lives in build/rootfs.bin. */
-#define NWOS_EMBEDDED_SYS_CONF "# (Main settings)\n# Changable settings\n# Edit this, if you know what did you do\n\nname=user\nOS=NwOS\nversion=2.3.1\nprompt=NwOS> \nprompt_color=cyan\ncolor=light_gray\nhelp_color=green\narch=x86_64\nlang_def=en\nlang=en"
+#define NWOS_EMBEDDED_SYS_CONF "# (Main settings)\n# Changable settings\n# Edit this, if you know what did you do\n\nname=user\nOS=NwOS\nversion=2.4.0\nprompt=NwOS> \nprompt_color=cyan\ncolor=light_gray\nhelp_color=green\narch=x86_64\nlang_def=en\nlang=en"
 
 #endif

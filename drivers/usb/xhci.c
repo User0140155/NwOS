@@ -1,5 +1,6 @@
 #include "xhci.h"
 #include "../keyboard.h"
+#include "../mouse.h"
 #include "../../sys/kernel/network/pci.h"
 #include "../../sys/kernel/memory/pmm.h"
 #include "../../sys/kernel/memory/mmu.h"
@@ -11,19 +12,19 @@
 #define XHCI_RING_TRBS             256u
 #define XHCI_EVENT_TRBS            256u
 #define XHCI_CONTROL_BUFFER_SIZE   4096u
-#define XHCI_CONFIG_LIMIT          2048u
-#define XHCI_WAIT_LIMIT 20000000u
-#define XHCI_PORT_WAIT_LIMIT       30000000u
-#define XHCI_HUB_WAIT_LIMIT        128u
+#define XHCI_CONFIG_LIMIT          4096u
+#define XHCI_CMD_TIMEOUT_US        2000000ull
+#define XHCI_XFER_TIMEOUT_US       1000000ull
+#define XHCI_POLL_XFER_TIMEOUT_US  100000ull
+#define XHCI_PORT_TIMEOUT_US       500000ull
 #define XHCI_HUB_MAX_DEPTH         4u
-#define XHCI_MFINDEX_MASK          0x3FFFu
-#define XHCI_ROOT_CONNECT_WAIT     1600u   /* 24000u */
-#define XHCI_MFINDEX_SPIN_LIMIT    40000000u
 #define XHCI_PAGE_SIZE             4096u
 #define XHCI_EXT_CAP_LIMIT         0x40000u
 #define XHCI_MMIO_MAP_SIZE         0x100000ull
-#define XHCI_RESCAN_INTERVAL       250000u
-#define XHCI_FULL_RETRY_INTERVAL   500000u
+#define XHCI_PORT_SCAN_US          250000ull
+#define XHCI_PORT_RETRY_US         500000ull
+#define XHCI_PORT_ATTEMPTS         3u
+#define XHCI_SLOT_PAGES            9u
 
 #define XHCI_CAP_CAPLENGTH         0x00u
 #define XHCI_CAP_HCSPARAMS1        0x04u
@@ -72,6 +73,7 @@
 #define XHCI_TRB_CONFIGURE_EP      12u
 #define XHCI_TRB_EVALUATE_CONTEXT  13u
 #define XHCI_TRB_RESET_ENDPOINT    14u
+#define XHCI_TRB_STOP_ENDPOINT     15u
 #define XHCI_TRB_SET_TR_DEQUEUE    16u
 #define XHCI_TRB_SETUP_STAGE        2u
 #define XHCI_TRB_DATA_STAGE         3u
@@ -81,6 +83,7 @@
 #define XHCI_EVENT_COMMAND          33u
 #define XHCI_EVENT_PORT             34u
 #define XHCI_CC_SUCCESS             1u
+#define XHCI_CC_STALL               6u
 #define XHCI_CC_SHORT_PACKET        13u
 #define XHCI_RT_INTERRUPTER0        0x20u
 #define XHCI_IMAN                   0x00u
@@ -111,12 +114,17 @@ typedef struct xhci_erst_entry {
 typedef struct xhci_kbd_layout {
     uint8_t valid, has_id, report_id, nsegs;
     uint16_t seg_off[HID_MAX_SEGS], seg_count[HID_MAX_SEGS], seg_base[HID_MAX_SEGS];
-    uint16_t arr_off;
+    uint16_t arr_off, arr_umin, arr_lmin;
     uint8_t arr_size, arr_count;
     uint16_t report_bytes;
 } xhci_kbd_layout_t;
 
-#define XHCI_MAX_KEYBOARDS         4u
+typedef struct xhci_mouse_layout {
+    uint8_t valid, report_id, button_count, x_size, y_size;
+    uint16_t button_off, x_off, y_off, report_bytes;
+} xhci_mouse_layout_t;
+
+#define XHCI_MAX_KEYBOARDS         8u   /* HID endpoints: keyboards and mice */
 
 typedef struct xhci_keyboard {
     xhci_trb_t *ring;
@@ -124,8 +132,9 @@ typedef struct xhci_keyboard {
     uint64_t ring_phys, report_phys;
     uint32_t events;
     uint16_t index;
-    uint8_t cycle, used, slot_id, endpoint_id, packet_size;
-    uint8_t report_offset, report_id, pending, errors, need_recover;
+    uint8_t cycle, used, slot_id, endpoint_id;
+    uint16_t packet_size;
+    uint8_t report_offset, report_id, pending, errors, need_recover, fail_cc;
     uint8_t use_layout;
     uint16_t queue_len;
     uint8_t root_port;
@@ -135,9 +144,14 @@ typedef struct xhci_keyboard {
     uint8_t *ctl_buf;
     uint16_t ep0_index;
     uint8_t ep0_cycle, iface, fallback, fb_fail;
-    uint32_t fb_last_mf, fb_polls, fb_reports;
     uint8_t fb_last[8];
-    xhci_kbd_layout_t layout;
+    uint64_t fb_last_us;
+    uint32_t fb_polls, fb_reports;
+    uint16_t desc_len;
+    uint8_t desc[256];                  /* kept for the F12 dump */
+    xhci_kbd_layout_t layout, layout2;
+    uint8_t is_mouse;
+    xhci_mouse_layout_t mouse;
 } xhci_keyboard_t;
 
 static void keyboard_handle_event(const xhci_trb_t *ev);
@@ -158,13 +172,19 @@ typedef struct xhci_state {
     uint8_t command_cycle, event_cycle, ep0_cycle, keyboard_cycle;
     uint8_t slot_id, port_id, speed, speed_class, protocol_major;
     uint8_t keyboard_endpoint_id, keyboard_interface;
-    uint8_t keyboard_packet_size, keyboard_interval;
+    uint16_t keyboard_packet_size;
+    uint8_t keyboard_interval;
     uint8_t keyboard_report_offset, keyboard_report_id;
     uint8_t keyboard_boot_protocol, keyboard_pending, ready, initialized;
     uint8_t keyboard_via_hub, port_power_control, controller_running;
     uint16_t keyboard_report_descriptor_length;
     uint32_t root_connected_ports, root_reset_ports;
-    uint32_t rescan_countdown, full_retry_countdown;
+    uint64_t next_port_scan_us;
+    uint64_t port_retry_us[256];
+    uint8_t port_done[256], port_tries[256];
+    uint8_t slot_port[256];                 /* root port that owns a slot  */
+    void *slot_pages[256][XHCI_SLOT_PAGES]; /* freed when it is unplugged  */
+    uint8_t pci_bus, pci_slot, pci_func, enum_error;
     uint32_t hubs_seen, hub_status_errors, hub_connected_ports, hub_reset_ports;
     uint8_t port_protocol[256];
     uint8_t speed_class_by_protocol[4][16];
@@ -177,7 +197,9 @@ typedef struct xhci_state {
     uint32_t dbg_xfer_events, dbg_xfer_errors, dbg_reports, dbg_polls;
     xhci_keyboard_t keyboards[XHCI_MAX_KEYBOARDS];
     uint8_t keyboard_count;
-    xhci_kbd_layout_t kbd_layout;
+    xhci_kbd_layout_t kbd_layout, kbd_layout2;
+    xhci_mouse_layout_t mouse_layout;
+    uint8_t stash_is_mouse;
     uint8_t keyboard_use_layout;
     uint32_t dbg_unmatched;
     uint8_t last_unm_slot, last_unm_ep, last_unm_cc;
@@ -193,12 +215,12 @@ typedef struct xhci_device_snapshot {
     uint8_t ep0_cycle, slot_id, port_id, speed, speed_class, protocol_major;
 } xhci_device_snapshot_t;
 
-static xhci_state_t g_xhci;
+/* One state per controller: AM4/AM5 boards expose two or three of them. */
+static xhci_state_t g_controllers[XHCI_MAX_CONTROLLERS];
+static uint32_t g_controller_count;
+static xhci_state_t *g_cur=&g_controllers[0];
+#define g_xhci (*g_cur)
 extern unsigned long long timer_us(void);
-static uint32_t xhci_mf_now(void)
-{
-    return (uint32_t)(timer_us()/125ull)&XHCI_MFINDEX_MASK;
-}
 static void xhci_stage(const char *s)
 {
     if (g_xhci.diag) { print("[XHCI]   "); print(s); print("\n"); }
@@ -386,21 +408,24 @@ static void event_discard_unrelated(const xhci_trb_t *ev)
 
 static int wait_command(uint64_t command_phys,uint8_t *slot_out)
 {
-    for (uint32_t spin=0;spin<XHCI_WAIT_LIMIT;++spin) {
+    uint64_t start=timer_us();
+    g_xhci.last_cmd_cc=0;
+    for (;;) {
         xhci_trb_t ev;
-        if (!event_pop(&ev)) { 
+        if (!event_pop(&ev)) {
             if (mmio_read32(g_xhci.op,XHCI_USBSTS) & XHCI_STS_HSE) {
                 print("[XHCI] HSE detected! DMA blocked.\n");
                 return 0;
             }
-            xhci_pause(); 
-            continue; 
+            if (timer_us()-start>XHCI_CMD_TIMEOUT_US) break;
+            xhci_pause();
+            continue;
         }
         if (trb_type(ev.d[3])==XHCI_EVENT_COMMAND) {
             uint64_t ptr=((uint64_t)ev.d[1]<<32)|ev.d[0];
             uint8_t cc=(uint8_t)(ev.d[2]>>24),slot=(uint8_t)(ev.d[3]>>24);
-            if (ptr==command_phys) { 
-                g_xhci.last_cmd_cc=cc; if (slot_out) *slot_out=slot; 
+            if (ptr==command_phys) {
+                g_xhci.last_cmd_cc=cc; if (slot_out) *slot_out=slot;
                 if (cc!=XHCI_CC_SUCCESS)
                     dbg_value("[XHCI] command failed, completion code=",cc);
                 return cc==XHCI_CC_SUCCESS;
@@ -411,25 +436,34 @@ static int wait_command(uint64_t command_phys,uint8_t *slot_out)
     print("[XHCI] Cmd Timeout. USBSTS=");
     print_int(mmio_read32(g_xhci.op,XHCI_USBSTS));
     print("\n");
+    /* Abort the stuck command so that the command ring keeps working. */
+    mmio_write64(g_xhci.op,XHCI_CRCR,4u);
+    start=timer_us();
+    while ((mmio_read32(g_xhci.op,XHCI_CRCR)&(1u<<3))&&timer_us()-start<1000000ull)
+        xhci_pause();
     return 0;
 }
-static int wait_transfer(uint8_t slot,uint8_t ep,uint8_t *cc_out,uint32_t *residual_out)
+static uint64_t g_xfer_timeout_us=XHCI_XFER_TIMEOUT_US;
+static int wait_transfer(uint8_t slot,uint8_t ep,uint8_t *cc_out,uint64_t timeout_us)
 {
-    for (uint32_t spin=0;spin<XHCI_WAIT_LIMIT;++spin) {
+    uint64_t start=timer_us();
+    for (;;) {
         xhci_trb_t ev;
-        if (!event_pop(&ev)) { xhci_pause(); continue; }
+        if (!event_pop(&ev)) {
+            if (timer_us()-start>timeout_us) return 0;
+            xhci_pause();
+            continue;
+        }
         if (trb_type(ev.d[3])==XHCI_EVENT_TRANSFER) {
             uint8_t es=(uint8_t)(ev.d[3]>>24),ee=(uint8_t)((ev.d[3]>>16)&0x1Fu);
             if (es==slot && ee==ep) {
                 if (cc_out) *cc_out=(uint8_t)(ev.d[2]>>24);
-                if (residual_out) *residual_out=ev.d[2]&0x00FFFFFFu;
                 __asm__ volatile("mfence" ::: "memory");
                 return 1;
             }
         }
         event_discard_unrelated(&ev);
     }
-    return 0;
 }
 static int command_submit(uint32_t p0,uint32_t p1,uint32_t status,
                           uint32_t control,uint8_t *slot_out)
@@ -459,6 +493,9 @@ static void clear_active_device_fields(void)
     g_xhci.keyboard_errors=0;
     g_xhci.keyboard_use_layout=0;
     g_xhci.kbd_layout.valid=0;
+    g_xhci.kbd_layout2.valid=0;
+    g_xhci.mouse_layout.valid=0;
+    g_xhci.stash_is_mouse=0;
 }
 
 static void disable_active_slot(void)
@@ -510,6 +547,18 @@ static void restore_device_snapshot(const xhci_device_snapshot_t *s)
     g_xhci.speed_class=s->speed_class; g_xhci.protocol_major=s->protocol_major;
 }
 
+/* A STALL or timeout leaves EP0 halted/running on a dead TD: every later
+   request would fail until the endpoint is reset and re-pointed. */
+static void ep0_recover(int timed_out)
+{
+    uint32_t slot=(uint32_t)g_xhci.slot_id<<24,ep=XHCI_EP0_ID<<16;
+    uint64_t deq=g_xhci.ep0_ring_phys+(uint64_t)g_xhci.ep0_index*sizeof(xhci_trb_t);
+    (void)command_submit(0,0,0,
+        ((timed_out?XHCI_TRB_STOP_ENDPOINT:XHCI_TRB_RESET_ENDPOINT)<<XHCI_TRB_TYPE_SHIFT)|ep|slot,0);
+    (void)command_submit((uint32_t)deq|(g_xhci.ep0_cycle?1u:0u),(uint32_t)(deq>>32),0,
+        (XHCI_TRB_SET_TR_DEQUEUE<<XHCI_TRB_TYPE_SHIFT)|ep|slot,0);
+}
+
 static int control_transfer(uint8_t request_type,uint8_t request,uint16_t value,
                             uint16_t index,void *data,uint16_t length)
 {
@@ -542,13 +591,15 @@ static int control_transfer(uint8_t request_type,uint8_t request,uint16_t value,
         &g_xhci.ep0_cycle,0,0,0,status_control);
     __asm__ volatile("sfence" ::: "memory");
     mmio_write32(g_xhci.doorbells,(uint32_t)g_xhci.slot_id*4u,XHCI_EP0_ID);
-    if (!wait_transfer(g_xhci.slot_id,XHCI_EP0_ID,&cc,0)) {
+    if (!wait_transfer(g_xhci.slot_id,XHCI_EP0_ID,&cc,g_xfer_timeout_us)) {
         dbg_value("[XHCI] control transfer timeout, bRequest=",request);
+        ep0_recover(1);
         return 0;
     }
     if (cc!=XHCI_CC_SUCCESS && cc!=XHCI_CC_SHORT_PACKET) {
         dbg_value("[XHCI] control transfer failed, bRequest=",request);
         dbg_value("[XHCI]   completion code=",cc);
+        ep0_recover(0);
         return 0;
     }
     return 1;
@@ -564,8 +615,8 @@ static int legacy_handoff(volatile uint8_t *mmio,uint32_t hccparams1)
         if (id==1u) {
             uint32_t ctl;
             int released=!(h&(1u<<16));            /* BIOS Owned Semaphore */
+            mmio_write32(mmio,off,h|(1u<<24));     /* HC OS Owned Semaphore */
             if (!released) {
-                mmio_write32(mmio,off,h|(1u<<24)); /* HC OS Owned Semaphore */
                 unsigned long long t0=timer_us();
                 while (timer_us()-t0<1000000ull) {
                     h=mmio_read32(mmio,off);
@@ -589,9 +640,18 @@ static int legacy_handoff(volatile uint8_t *mmio,uint32_t hccparams1)
     return 1;
 }
 
+static int xhci_wait_microframes(uint32_t ticks);
 static int controller_reset(void)
 {
-    uint32_t cmd=mmio_read32(g_xhci.op,XHCI_USBCMD);
+    uint32_t cmd;
+    {
+        unsigned long long t0=timer_us();
+        while (mmio_read32(g_xhci.op,XHCI_USBSTS)&XHCI_STS_NOT_READY) {
+            if (timer_us()-t0>1000000ull) return 0;
+            xhci_pause();
+        }
+    }
+    cmd=mmio_read32(g_xhci.op,XHCI_USBCMD);
     mmio_write32(g_xhci.op,XHCI_USBCMD,cmd&~XHCI_CMD_RUN);
     {
         unsigned long long t0=timer_us();
@@ -603,6 +663,7 @@ static int controller_reset(void)
     }
     mmio_write32(g_xhci.op,XHCI_USBCMD,
         (mmio_read32(g_xhci.op,XHCI_USBCMD)&~XHCI_CMD_RUN)|XHCI_CMD_RESET);
+    (void)xhci_wait_microframes(8u);
     {
         unsigned long long t0=timer_us();
         for (;;) {
@@ -630,10 +691,6 @@ static int controller_allocate_rings(uint32_t hcsparams2)
     g_xhci.event_ring=(xhci_trb_t *)dma_alloc(XHCI_PAGE_SIZE,64u,&g_xhci.event_ring_phys);
     g_xhci.erst=(xhci_erst_entry_t *)dma_alloc(XHCI_PAGE_SIZE,64u,&g_xhci.erst_phys);
     if (!g_xhci.dcbaa||!g_xhci.command_ring||!g_xhci.event_ring||!g_xhci.erst) return 0;
-    mmu_mark_mmio_uncached(g_xhci.dcbaa_phys, XHCI_PAGE_SIZE);
-    mmu_mark_mmio_uncached(g_xhci.command_ring_phys, XHCI_PAGE_SIZE);
-    mmu_mark_mmio_uncached(g_xhci.event_ring_phys, XHCI_PAGE_SIZE);
-    mmu_mark_mmio_uncached(g_xhci.erst_phys, XHCI_PAGE_SIZE);
     zero_bytes(g_xhci.dcbaa,XHCI_PAGE_SIZE);
     zero_bytes(g_xhci.command_ring,XHCI_PAGE_SIZE);
     zero_bytes(g_xhci.event_ring,XHCI_PAGE_SIZE);
@@ -668,8 +725,8 @@ static int controller_allocate_rings(uint32_t hcsparams2)
     mmio_write64(g_xhci.op,XHCI_DCBAAP,g_xhci.dcbaa_phys);
     mmio_write64(g_xhci.op,XHCI_CRCR,g_xhci.command_ring_phys|1u);
     mmio_write32(g_xhci.runtime,XHCI_RT_INTERRUPTER0+XHCI_ERSTSZ,1u);
-    mmio_write64(g_xhci.runtime,XHCI_RT_INTERRUPTER0+XHCI_ERSTBA,g_xhci.erst_phys);
     mmio_write64(g_xhci.runtime,XHCI_RT_INTERRUPTER0+XHCI_ERDP,g_xhci.event_ring_phys);
+    mmio_write64(g_xhci.runtime,XHCI_RT_INTERRUPTER0+XHCI_ERSTBA,g_xhci.erst_phys);
     mmio_write32(g_xhci.runtime,XHCI_RT_INTERRUPTER0+XHCI_IMOD,0u);
     mmio_write32(g_xhci.runtime,XHCI_RT_INTERRUPTER0+XHCI_IMAN,XHCI_IMAN_IP);
     return 1;
@@ -708,7 +765,7 @@ static int controller_start(volatile uint8_t *mmio)
     g_xhci.status="xHCI: allocating DMA rings";
     if (!controller_allocate_rings(hcs2)) { g_xhci.status="xHCI: DMA ring allocation failed"; return 0; }
     mmio_write32(g_xhci.op,XHCI_CONFIG,g_xhci.max_slots);
-    mmio_write32(g_xhci.op,XHCI_USBCMD,XHCI_CMD_RUN | (1u << 3) | (1u << 2));
+    mmio_write32(g_xhci.op,XHCI_USBCMD,XHCI_CMD_RUN);   /* polled: no IRQs */
     
     {
         unsigned long long t0=timer_us();
@@ -730,20 +787,28 @@ static int port_reset(uint8_t port_id,uint8_t protocol_major,uint8_t *speed_out)
 {
     uint32_t off=XHCI_PORTSC_BASE+((uint32_t)port_id-1u)*XHCI_PORTSC_STRIDE;
     uint32_t portsc=mmio_read32(g_xhci.op,off);
-    uint32_t reset_mask,pls;
+    uint32_t reset_mask,done_bit,pls;
+    uint64_t start;
 
     if (!(portsc&XHCI_PORT_CCS)) return 0;
     if (protocol_major!=2u && protocol_major!=3u) return 0;
 
     if (!(portsc&XHCI_PORT_PP)) {
         mmio_write32(g_xhci.op,off,XHCI_PORT_PP);
-        for (volatile uint32_t d=0;d<500000u;++d) xhci_pause();
+        (void)xhci_wait_microframes(160u);
         portsc=mmio_read32(g_xhci.op,off);
         if (!(portsc&XHCI_PORT_CCS)) return 0;
     }
 
-    pls=(portsc>>5)&0xFu;
     if (protocol_major==3u) {
+        /* SuperSpeed ports train on their own; give the link time first. */
+        start=timer_us();
+        do {
+            portsc=mmio_read32(g_xhci.op,off);
+            pls=(portsc>>5)&0xFu;
+            if ((portsc&XHCI_PORT_PED) && pls==0u) break;
+            xhci_pause();
+        } while (timer_us()-start<100000ull);
         uint8_t sp=(uint8_t)((portsc&XHCI_PORT_SPEED_MASK)>>XHCI_PORT_SPEED_SHIFT);
         if ((portsc&XHCI_PORT_PED) && pls==0u && sp!=0u) {
             *speed_out=sp;
@@ -754,30 +819,26 @@ static int port_reset(uint8_t port_id,uint8_t protocol_major,uint8_t *speed_out)
     } else {
         reset_mask=XHCI_PORT_PR;
     }
+    done_bit=(reset_mask==XHCI_PORT_WPR)?(1u<<19):(1u<<21);   /* WRC : PRC */
 
+    mmio_write32(g_xhci.op,off,(portsc&XHCI_PORT_PP)|XHCI_PORT_CHANGE_BITS);
     mmio_write32(g_xhci.op,off,(portsc&XHCI_PORT_PP)|reset_mask);
 
-    {
-        uint32_t start=xhci_mf_now();
-        for (uint32_t spin=0;spin<XHCI_PORT_WAIT_LIMIT;++spin) {
-            uint32_t now;
-            portsc=mmio_read32(g_xhci.op,off);
-            if (!(portsc&XHCI_PORT_CCS)) return 0;
-            if (!(portsc&XHCI_PORT_PR) && !(portsc&reset_mask)) {
-                uint8_t speed=(uint8_t)((portsc&XHCI_PORT_SPEED_MASK)>>XHCI_PORT_SPEED_SHIFT);
-                if ((portsc&XHCI_PORT_PED) && speed!=0u) {
-                    *speed_out=speed;
-                    /* Acknowledge PRC/WRC/CSC/... so they do not linger. */
-                    mmio_write32(g_xhci.op,off,(portsc&XHCI_PORT_PP)|XHCI_PORT_CHANGE_BITS);
-                    return 1;
-                }
+    start=timer_us();
+    for (;;) {
+        portsc=mmio_read32(g_xhci.op,off);
+        if ((portsc&done_bit) && !(portsc&XHCI_PORT_PR)) {
+            uint8_t speed=(uint8_t)((portsc&XHCI_PORT_SPEED_MASK)>>XHCI_PORT_SPEED_SHIFT);
+            if ((portsc&XHCI_PORT_PED) && speed!=0u) {
+                *speed_out=speed;
+                /* Acknowledge PRC/WRC/CSC/... so they do not linger. */
+                mmio_write32(g_xhci.op,off,(portsc&XHCI_PORT_PP)|XHCI_PORT_CHANGE_BITS);
+                return 1;
             }
-            now=xhci_mf_now();
-            if (((now-start)&XHCI_MFINDEX_MASK)>=8000u) return 0;
-            xhci_pause();
         }
+        if (timer_us()-start>XHCI_PORT_TIMEOUT_US) return 0;
+        xhci_pause();
     }
-    return 0;
 }
 
 static int allocate_device_contexts(void)
@@ -789,11 +850,6 @@ static int allocate_device_contexts(void)
     g_xhci.config_buffer=(uint8_t *)dma_alloc(XHCI_CONTROL_BUFFER_SIZE,XHCI_PAGE_SIZE,&g_xhci.config_buffer_phys);
     if (!g_xhci.device_context||!g_xhci.input_context||!g_xhci.ep0_ring||
         !g_xhci.control_buffer||!g_xhci.config_buffer) return 0;
-    mmu_mark_mmio_uncached(g_xhci.device_context_phys, XHCI_PAGE_SIZE);
-    mmu_mark_mmio_uncached(g_xhci.input_context_phys, XHCI_PAGE_SIZE);
-    mmu_mark_mmio_uncached(g_xhci.ep0_ring_phys, XHCI_PAGE_SIZE);
-    mmu_mark_mmio_uncached(g_xhci.control_buffer_phys, XHCI_CONTROL_BUFFER_SIZE);
-    mmu_mark_mmio_uncached(g_xhci.config_buffer_phys, XHCI_CONTROL_BUFFER_SIZE);
     zero_bytes(g_xhci.device_context,XHCI_PAGE_SIZE);
     zero_bytes(g_xhci.input_context,XHCI_PAGE_SIZE);
     zero_bytes(g_xhci.ep0_ring,XHCI_PAGE_SIZE);
@@ -861,68 +917,73 @@ static uint8_t xhci_interval(uint8_t speed_class,uint8_t b_interval)
         exponent=(uint8_t)(b_interval-1u);
     } else {
         microframes=(uint32_t)b_interval*8u;
-        while (exponent<15u && ((uint32_t)1u<<(exponent+1u))<=microframes)
+        while (exponent<10u && ((uint32_t)1u<<(exponent+1u))<=microframes)
             ++exponent;
+        if (exponent<3u) exponent=3u;               /* FS/LS range is 3..10 */
     }
     if (exponent>15u) exponent=15u;
     return exponent;
 }
 
-static int find_keyboard_interface(const uint8_t *config,uint16_t total,
-                                   uint8_t *config_value,uint8_t *iface,
-                                   uint8_t *endpoint_id,uint8_t *packet_size,
-                                   uint8_t *interval,uint8_t *boot_protocol,
-                                   uint16_t *report_length)
+#define XHCI_HID_IFACES 8u
+typedef struct hid_iface {
+    uint8_t iface, subclass, protocol, dci, interval;
+    uint16_t maxp, report_length;
+} hid_iface_t;
+
+/* Every HID interface (alternate 0) that has an interrupt IN endpoint. */
+static uint32_t list_hid_interfaces(const uint8_t *config,uint16_t total,hid_iface_t *out)
 {
-    uint16_t pos=0, current_report=0;
-    uint8_t current_iface=0,current_subclass=0,current_protocol=0;
-    uint8_t priority=0xFFu,best=0xFFu;
-    int current_hid=0,found=0;
-    if (!config||total<9u||!config_value||!iface||!endpoint_id||
-        !packet_size||!interval||!boot_protocol||!report_length) return 0;
-    *config_value=config[5];
+    uint32_t pos=0,n=0;
+    hid_iface_t cur;
+    int in_hid=0;
+    zero_bytes(&cur,sizeof(cur));
     while (pos+2u<=total) {
         uint8_t len=config[pos],type=config[pos+1u];
-        if (len<2u||(uint32_t)pos+len>total) break;   /* keep what was found so far */
+        if (len<2u||pos+len>total) break;
         if (type==4u&&len>=9u) {
-            current_iface=config[pos+2u];
-            current_subclass=config[pos+6u];
-            current_protocol=config[pos+7u];
-            current_hid=(config[pos+5u]==3u&&current_protocol!=2u);
-            current_report=0;
-            if (!current_hid) priority=0xFFu;
-            else if (current_subclass==1u&&current_protocol==1u) priority=0u;
-            else if (current_subclass==1u) priority=1u;
-            else if (current_protocol==1u) priority=2u;
-            else priority=3u;
-        } else if (type==0x21u&&len>=9u&&current_hid) {
-            uint8_t count=config[pos+5u];
-            for (uint8_t d=0;d<count;++d) {
-                uint16_t dp=(uint16_t)(pos+6u+d*3u);
-                if ((uint32_t)dp+3u>(uint32_t)pos+len) break;
+            zero_bytes(&cur,sizeof(cur));
+            cur.iface=config[pos+2u];
+            cur.subclass=config[pos+6u];
+            cur.protocol=config[pos+7u];
+            in_hid=(config[pos+5u]==3u&&config[pos+3u]==0u);
+        } else if (type==0x21u&&len>=9u&&in_hid) {
+            for (uint32_t d=0;d<config[pos+5u];++d) {
+                uint32_t dp=pos+6u+d*3u;
+                if (dp+3u>pos+len) break;
                 if (config[dp]==0x22u) {
-                    current_report=(uint16_t)config[dp+1u]|((uint16_t)config[dp+2u]<<8);
+                    cur.report_length=(uint16_t)(config[dp+1u]|((uint16_t)config[dp+2u]<<8));
                     break;
                 }
             }
-        } else if (type==5u&&len>=7u&&current_hid&&priority<best) {
+        } else if (type==5u&&len>=7u&&in_hid&&n<XHCI_HID_IFACES) {
             uint8_t addr=config[pos+2u],attr=config[pos+3u]&3u;
-            uint16_t maxp=(uint16_t)config[pos+4u]|((uint16_t)config[pos+5u]<<8);
-            maxp&=0x07FFu;
-            if ((addr&0x80u)&&attr==3u&&(addr&0x0Fu)&&maxp>=1u&&maxp<=64u) {
-                best=priority;
-                *iface=current_iface;
-                *endpoint_id=(uint8_t)(((addr&0x0Fu)*2u)+1u);
-                *packet_size=(uint8_t)maxp;
-                *interval=config[pos+6u]?config[pos+6u]:1u;
-                *boot_protocol=(uint8_t)(current_subclass==1u&&current_protocol==1u);
-                *report_length=current_report;
-                found=1;
+            uint16_t maxp=(uint16_t)((config[pos+4u]|((uint16_t)config[pos+5u]<<8))&0x07FFu);
+            if ((addr&0x80u)&&attr==3u&&(addr&0x0Fu)&&maxp>=1u&&maxp<=1024u) {
+                cur.dci=(uint8_t)((addr&0x0Fu)*2u+1u);
+                cur.maxp=maxp;
+                cur.interval=config[pos+6u]?config[pos+6u]:1u;
+                out[n++]=cur;
+                in_hid=0;                       /* one IN endpoint each */
             }
         }
-        pos=(uint16_t)(pos+len);
+        pos+=len;
     }
-    return found;
+    return n;
+}
+
+static int control_transfer(uint8_t request_type,uint8_t request,uint16_t value,
+                            uint16_t index,void *data,uint16_t length);
+
+static int read_report_descriptor(uint8_t iface,uint16_t length)
+{
+    if (!length||length>XHCI_CONTROL_BUFFER_SIZE) return 0;
+    for (int attempt=0;attempt<3;++attempt) {
+        if (control_transfer(0x81u,6u,0x2200u,iface,g_xhci.control_buffer,length))
+            return 1;
+        (void)xhci_wait_microframes(160u);
+    }
+    return 0;
 }
 
 static void hid_seg_add(xhci_kbd_layout_t *l,uint32_t off,uint32_t count,uint32_t base)
@@ -935,9 +996,11 @@ static void hid_seg_add(xhci_kbd_layout_t *l,uint32_t off,uint32_t count,uint32_
 }
 
 static int hid_parse_keyboard_layout(const uint8_t *desc,uint16_t length,
-                                     xhci_kbd_layout_t *out)
+                                     xhci_kbd_layout_t *out,int skip_id)
 {
-    uint32_t usage_page=0,rsize=0,rcount=0,umin=0,umax=0;
+    uint32_t usage_page=0,rsize=0,rcount=0,umin=0,umax=0,lmin=0;
+    uint32_t stack[4][4],sp=0;
+    uint8_t stack_id[4];
     uint32_t usages[16];
     uint32_t nusages=0,depth=0,kbd_depth=0,nids=0,target_idx=8u;
     uint8_t ids[8];
@@ -968,6 +1031,18 @@ static int hid_parse_keyboard_layout(const uint8_t *desc,uint16_t length,
 
         if (item_type==1u) {                        /* Global */
             if (item_tag==0u) usage_page=value&0xFFFFu;
+            else if (item_tag==1u) lmin=value;
+            else if (item_tag==10u) {                /* Push */
+                if (sp<4u) {
+                    stack[sp][0]=usage_page; stack[sp][1]=rsize;
+                    stack[sp][2]=rcount; stack[sp][3]=lmin; stack_id[sp]=cur_id; ++sp;
+                }
+            } else if (item_tag==11u) {              /* Pop */
+                if (sp) {
+                    --sp; usage_page=stack[sp][0]; rsize=stack[sp][1];
+                    rcount=stack[sp][2]; lmin=stack[sp][3]; cur_id=stack_id[sp];
+                }
+            }
             else if (item_tag==7u) rsize=value;
             else if (item_tag==8u) cur_id=(uint8_t)value;
             else if (item_tag==9u) rcount=value;
@@ -977,7 +1052,8 @@ static int hid_parse_keyboard_layout(const uint8_t *desc,uint16_t length,
             else if (item_tag==2u) { umax=value&0xFFFFu; have_max=1; }
         } else if (item_type==0u) {                 /* Main */
             if (item_tag==10u) {                    /* Collection */
-                int is_kbd=(value==1u&&usage_page==1u&&nusages&&usages[nusages-1u]==6u);
+                int is_kbd=(value==1u&&usage_page==1u&&nusages&&
+                            (usages[nusages-1u]==6u||usages[nusages-1u]==7u));
                 ++depth;
                 if (is_kbd&&!kbd_depth) kbd_depth=depth;
             } else if (item_tag==12u) {             /* End Collection */
@@ -995,7 +1071,7 @@ static int hid_parse_keyboard_layout(const uint8_t *desc,uint16_t length,
                     uint32_t start=bitpos[idx];
                     int active=(kbd_depth&&depth>=kbd_depth);
                     if (active&&usage_page==7u&&!(value&1u)&&rsize&&rcount&&
-                        (!have_target||cur_id==target_id)) {
+                        (int)cur_id!=skip_id&&(!have_target||cur_id==target_id)) {
                         int found=0;
                         if (value&2u) {             /* variable: 1-bit fields */
                             if (rsize==1u) {
@@ -1010,6 +1086,8 @@ static int hid_parse_keyboard_layout(const uint8_t *desc,uint16_t length,
                             }
                         } else if (rsize<=8u&&rcount<=255u&&!out->arr_count) {
                             out->arr_off=(uint16_t)start;
+                            out->arr_umin=(uint16_t)(have_min?umin:0u);
+                            out->arr_lmin=(uint16_t)(lmin<0x8000u?lmin:0u);
                             out->arr_size=(uint8_t)rsize;
                             out->arr_count=(uint8_t)rcount;
                             found=1;
@@ -1065,8 +1143,125 @@ static int hid_layout_to_boot(const xhci_kbd_layout_t *l,const uint8_t *buf,
     }
     for (uint32_t j=0;j<l->arr_count;++j) {
         uint32_t key=hid_get_bits(d,n,(uint32_t)l->arr_off+j*l->arr_size,l->arr_size);
-        if (key>=4u&&keys<6u) out[2u+keys++]=(uint8_t)key;
+        if (key<l->arr_lmin) continue;
+        key=key-l->arr_lmin+l->arr_umin;
+        if (key==1u) return 0;              /* rollover: keep previous state */
+        if (key>=0xE0u&&key<=0xE7u) out[0]|=(uint8_t)(1u<<(key-0xE0u));
+        else if (key>=4u&&key<0xE0u&&keys<6u) out[2u+keys++]=(uint8_t)key;
     }
+    return 1;
+}
+
+/* Find buttons, X and Y of the first pointer report in a HID descriptor. */
+static int hid_parse_mouse_layout(const uint8_t *desc,uint16_t length,
+                                  xhci_mouse_layout_t *out)
+{
+    uint32_t usage_page=0,rsize=0,rcount=0,umin=0,depth=0,mouse_depth=0;
+    uint32_t usages[16],nusages=0,nids=0,i;
+    uint32_t bitpos[16];
+    uint8_t ids[16],cur_id=0;
+    int have_min=0,have_x=0,have_y=0;
+    uint32_t pos=0;
+
+    zero_bytes(out,sizeof(*out));
+    while (pos<length) {
+        uint8_t prefix=desc[pos++];
+        uint32_t value=0,size,type,tag;
+        if (prefix==0xFEu) {                        /* long item */
+            if (pos+2u>length) break;
+            pos+=2u+desc[pos];
+            continue;
+        }
+        size=prefix&3u; if (size==3u) size=4u;
+        type=(prefix>>2)&3u; tag=prefix>>4;
+        if (pos+size>length) break;
+        for (i=0;i<size;++i) value|=(uint32_t)desc[pos+i]<<(8u*i);
+        pos+=size;
+        if (type==1u) {
+            if (tag==0u) usage_page=value&0xFFFFu;
+            else if (tag==7u) rsize=value;
+            else if (tag==8u) cur_id=(uint8_t)value;
+            else if (tag==9u) rcount=value;
+        } else if (type==2u) {
+            if (tag==0u) { if (nusages<16u) usages[nusages++]=value&0xFFFFu; }
+            else if (tag==1u) { umin=value&0xFFFFu; have_min=1; }
+        } else if (type==0u) {
+            if (tag==10u) {                         /* Collection */
+                ++depth;
+                if (!mouse_depth&&value==1u&&usage_page==1u&&nusages&&
+                    (usages[nusages-1u]==2u||usages[nusages-1u]==1u))
+                    mouse_depth=depth;
+            } else if (tag==12u) {                  /* End Collection */
+                if (depth) {
+                    if (mouse_depth==depth) mouse_depth=0;
+                    --depth;
+                }
+            } else if (tag==8u) {                   /* Input */
+                uint32_t idx=0,start;
+                while (idx<nids&&ids[idx]!=cur_id) ++idx;
+                if (idx==nids) {
+                    if (nids>=16u) break;
+                    ids[nids]=cur_id; bitpos[nids]=0; ++nids;
+                }
+                start=bitpos[idx];
+                bitpos[idx]=start+rsize*rcount;
+                if (mouse_depth&&!(value&1u)&&(value&2u)&&rsize&&rsize<=32u&&rcount<=64u) {
+                    if (usage_page==9u&&rsize==1u) {
+                        if (!out->button_count&&(!(have_x||have_y)||cur_id==out->report_id)) {
+                            out->report_id=cur_id;
+                            out->button_off=(uint16_t)start;
+                            out->button_count=(uint8_t)(rcount>8u?8u:rcount);
+                        }
+                    } else if (usage_page==1u&&(value&4u)) {   /* relative only */
+                        for (i=0;i<rcount;++i) {
+                            uint32_t u=nusages?usages[i<nusages?i:nusages-1u]:
+                                       (have_min?umin+i:0u);
+                            if ((out->button_count||have_x||have_y)&&cur_id!=out->report_id)
+                                break;
+                            if (u==0x30u&&!have_x) {
+                                out->report_id=cur_id; have_x=1;
+                                out->x_off=(uint16_t)(start+i*rsize); out->x_size=(uint8_t)rsize;
+                            } else if (u==0x31u&&!have_y) {
+                                out->report_id=cur_id; have_y=1;
+                                out->y_off=(uint16_t)(start+i*rsize); out->y_size=(uint8_t)rsize;
+                            }
+                        }
+                    }
+                }
+            }
+            nusages=0; have_min=0; umin=0;
+        }
+    }
+    if (!have_x||!have_y) return 0;
+    for (i=0;i<nids;++i)
+        if (ids[i]==out->report_id)
+            out->report_bytes=(uint16_t)((bitpos[i]+7u)/8u+(out->report_id?1u:0u));
+    out->valid=1;
+    return 1;
+}
+
+static int32_t hid_signed(uint32_t v,uint32_t size)
+{
+    if (size&&size<32u&&(v&(1u<<(size-1u)))) v|=~((1u<<size)-1u);
+    return (int32_t)v;
+}
+
+static int hid_decode_mouse(const xhci_mouse_layout_t *m,const uint8_t *buf,
+                            uint32_t len,int *dx,int *dy,int *buttons)
+{
+    if (!m->valid) {                                /* boot protocol */
+        if (len<3u) return 0;
+        *buttons=buf[0]&7u; *dx=(int8_t)buf[1]; *dy=(int8_t)buf[2];
+        return 1;
+    }
+    if (m->report_id) {
+        if (!len||buf[0]!=m->report_id) return 0;
+        ++buf; --len;
+    }
+    if ((uint32_t)m->x_off+m->x_size>len*8u||(uint32_t)m->y_off+m->y_size>len*8u) return 0;
+    *dx=hid_signed(hid_get_bits(buf,len,m->x_off,m->x_size),m->x_size);
+    *dy=hid_signed(hid_get_bits(buf,len,m->y_off,m->y_size),m->y_size);
+    *buttons=(int)(hid_get_bits(buf,len,m->button_off,m->button_count)&7u);
     return 1;
 }
 
@@ -1128,8 +1323,6 @@ static int configure_keyboard_endpoint(void)
     g_xhci.keyboard_ring=(xhci_trb_t *)dma_alloc(XHCI_PAGE_SIZE,64u,&g_xhci.keyboard_ring_phys);
     g_xhci.report_buffer=(uint8_t *)dma_alloc(XHCI_PAGE_SIZE,XHCI_PAGE_SIZE,&g_xhci.report_buffer_phys);
     if (!g_xhci.keyboard_ring||!g_xhci.report_buffer) return 0;
-    mmu_mark_mmio_uncached(g_xhci.keyboard_ring_phys, XHCI_PAGE_SIZE);
-    mmu_mark_mmio_uncached(g_xhci.report_buffer_phys, XHCI_PAGE_SIZE);
     kbd_ring_init(g_xhci.keyboard_ring,g_xhci.keyboard_ring_phys);
     g_xhci.keyboard_index=0; g_xhci.keyboard_cycle=1;
     zero_bytes(g_xhci.report_buffer,XHCI_PAGE_SIZE);
@@ -1139,7 +1332,12 @@ static int configure_keyboard_endpoint(void)
     slot_out=ctx_out(0);
     for (uint32_t i=0;i<g_xhci.context_size/4u;++i) slot[i]=slot_out[i];
     /* Context Entries must cover the highest DCI that is added. */
-    slot[0]=(slot[0]&~(0x1Fu<<27))|(dci<<27);
+    {
+        uint32_t entries=(slot[0]>>27)&0x1Fu;
+        if (dci>entries) entries=dci;
+        slot[0]=(slot[0]&~(0x1Fu<<27))|(entries<<27);
+    }
+    slot[3]=0;
     in[0]=0;
     in[1]=(1u<<0)|(1u<<dci);                         /* A0 (slot) + A<DCI> */
     interval=xhci_interval(g_xhci.speed_class,g_xhci.keyboard_interval);
@@ -1160,13 +1358,81 @@ static int configure_keyboard_endpoint(void)
     return wait_command(cmd_phys,0);
 }
 
+static int control_transfer(uint8_t request_type,uint8_t request,uint16_t value,
+                            uint16_t index,void *data,uint16_t length);
+
+/* Remember which root port owns the active slot and what it allocated. */
+static void slot_record(void)
+{
+    uint8_t slot=g_xhci.slot_id;
+    void **p;
+    if (!slot) return;
+    p=g_xhci.slot_pages[slot];
+    g_xhci.slot_port[slot]=g_xhci.port_id;
+    p[0]=g_xhci.device_context; p[1]=g_xhci.input_context; p[2]=g_xhci.ep0_ring;
+    p[3]=g_xhci.control_buffer; p[4]=g_xhci.config_buffer;
+    if (!p[5]||p[5]==g_xhci.keyboard_ring) {
+        p[5]=g_xhci.keyboard_ring; p[6]=g_xhci.report_buffer;
+    } else {
+        p[7]=g_xhci.keyboard_ring; p[8]=g_xhci.report_buffer;
+    }
+}
+
+static uint32_t keyboard_source(const xhci_keyboard_t *k)
+{
+    return (uint32_t)(g_cur-g_controllers)*XHCI_MAX_KEYBOARDS+
+           (uint32_t)(k-g_xhci.keyboards);
+}
+
+static void keyboard_drop(xhci_keyboard_t *k)
+{
+    static const uint8_t released[8];
+    if (k->is_mouse) mouse_usb_report(0,0,0);
+    else keyboard_usb_hid_submit_report_from(keyboard_source(k),released);
+    k->used=0; k->pending=0;
+}
+
+/* The device on a root port is gone: release every slot behind it. */
+static void port_release(uint8_t port)
+{
+    for (uint32_t i=0;i<g_xhci.keyboard_count;++i)
+        if (g_xhci.keyboards[i].used&&g_xhci.keyboards[i].root_port==port)
+            keyboard_drop(&g_xhci.keyboards[i]);
+    for (uint32_t slot=1;slot<=g_xhci.max_slots;++slot) {
+        if (g_xhci.slot_port[slot]!=port) continue;
+        if (command_submit(0,0,0,(XHCI_TRB_DISABLE_SLOT<<XHCI_TRB_TYPE_SHIFT)|(slot<<24),0)) {
+            g_xhci.dcbaa[slot]=0;
+            for (uint32_t i=0;i<XHCI_SLOT_PAGES;++i) {
+                if (g_xhci.slot_pages[slot][i])
+                    pmm_free_pages((uintptr_t)g_xhci.slot_pages[slot][i],1u);
+                g_xhci.slot_pages[slot][i]=0;
+            }
+        }
+        g_xhci.slot_port[slot]=0;
+    }
+}
+
 static void keyboard_endpoint_recover(xhci_keyboard_t *k)
 {
     uint32_t ep=k->endpoint_id,slot=k->slot_id;
-    kbd_ring_init(k->ring,k->ring_phys);
-    k->index=0; k->cycle=1;
     (void)command_submit(0,0,0,
         (XHCI_TRB_RESET_ENDPOINT<<XHCI_TRB_TYPE_SHIFT)|(ep<<16)|(slot<<24),0);
+    if (k->fail_cc==XHCI_CC_STALL && k->ep0_ring) {
+        /* The device side is halted too: CLEAR_FEATURE(ENDPOINT_HALT). */
+        xhci_trb_t *s_ring=g_xhci.ep0_ring;
+        uint64_t s_phys=g_xhci.ep0_ring_phys;
+        uint16_t s_index=g_xhci.ep0_index;
+        uint8_t s_cycle=g_xhci.ep0_cycle,s_slot=g_xhci.slot_id;
+        g_xhci.ep0_ring=k->ep0_ring; g_xhci.ep0_ring_phys=k->ep0_ring_phys;
+        g_xhci.ep0_index=k->ep0_index; g_xhci.ep0_cycle=k->ep0_cycle;
+        g_xhci.slot_id=k->slot_id;
+        (void)control_transfer(0x02u,1u,0u,(uint16_t)(0x80u|(ep/2u)),0,0);
+        k->ep0_index=g_xhci.ep0_index; k->ep0_cycle=g_xhci.ep0_cycle;
+        g_xhci.ep0_ring=s_ring; g_xhci.ep0_ring_phys=s_phys;
+        g_xhci.ep0_index=s_index; g_xhci.ep0_cycle=s_cycle; g_xhci.slot_id=s_slot;
+    }
+    kbd_ring_init(k->ring,k->ring_phys);
+    k->index=0; k->cycle=1;
     (void)command_submit((uint32_t)k->ring_phys|1u,
         (uint32_t)(k->ring_phys>>32),0,
         (XHCI_TRB_SET_TR_DEQUEUE<<XHCI_TRB_TYPE_SHIFT)|(ep<<16)|(slot<<24),0);
@@ -1176,8 +1442,13 @@ static void keyboard_endpoint_recover(xhci_keyboard_t *k)
 static int keyboard_stash(void)
 {
     xhci_keyboard_t *k;
-    if (g_xhci.keyboard_count>=XHCI_MAX_KEYBOARDS) return 0;
-    k=&g_xhci.keyboards[g_xhci.keyboard_count++];
+    uint32_t n=0;
+    while (n<g_xhci.keyboard_count&&g_xhci.keyboards[n].used) ++n;
+    if (n>=XHCI_MAX_KEYBOARDS) return 0;
+    if (n==g_xhci.keyboard_count) ++g_xhci.keyboard_count;
+    k=&g_xhci.keyboards[n];
+    zero_bytes(k,sizeof(*k));
+    slot_record();
     k->ring=g_xhci.keyboard_ring;
     k->ring_phys=g_xhci.keyboard_ring_phys;
     k->report_buffer=g_xhci.report_buffer;
@@ -1192,9 +1463,16 @@ static int keyboard_stash(void)
     k->pending=0; k->errors=0; k->need_recover=0; k->events=0;
     k->use_layout=g_xhci.keyboard_use_layout;
     k->layout=g_xhci.kbd_layout;
+    k->layout2=g_xhci.kbd_layout2;
+    k->is_mouse=g_xhci.stash_is_mouse;
+    k->mouse=g_xhci.mouse_layout;
     k->queue_len=k->packet_size;
-    if (k->use_layout&&k->layout.report_bytes>k->queue_len&&k->layout.report_bytes<=256u)
+    if (k->use_layout&&k->layout.report_bytes>k->queue_len&&k->layout.report_bytes<=1024u)
         k->queue_len=k->layout.report_bytes;
+    if (k->layout2.valid&&k->layout2.report_bytes>k->queue_len&&k->layout2.report_bytes<=1024u)
+        k->queue_len=k->layout2.report_bytes;
+    if (k->is_mouse&&k->mouse.report_bytes>k->queue_len&&k->mouse.report_bytes<=1024u)
+        k->queue_len=k->mouse.report_bytes;
     k->root_port=g_xhci.port_id;
     k->dev_ctx=g_xhci.device_context;
     k->ep0_ring=g_xhci.ep0_ring;
@@ -1203,9 +1481,10 @@ static int keyboard_stash(void)
     k->ep0_cycle=g_xhci.ep0_cycle;
     k->ctl_buf=g_xhci.control_buffer;
     k->iface=g_xhci.keyboard_interface;
-    k->fallback=(k->ep0_ring&&k->ctl_buf)?1u:0u;
+    k->fallback=(!k->is_mouse&&k->ep0_ring&&k->ctl_buf)?1u:0u;
+    if (k->is_mouse) k->ep0_ring=0;     /* EP0 state is owned by the keyboard */
     k->used=1;
-    g_xhci.ready=1;
+    if (!k->is_mouse) g_xhci.ready=1;
     return 1;
 }
 
@@ -1220,6 +1499,7 @@ static int update_hub_context(uint8_t port_count,uint8_t multi_tt,uint8_t tt_thi
     zero_bytes(g_xhci.input_context,XHCI_PAGE_SIZE);
     in=ctx_in(0); slot=ctx_in(1); slot_out=ctx_out(0);
     for (uint32_t i=0;i<g_xhci.context_size/4u;++i) slot[i]=slot_out[i];
+    slot[3]=0;
     slot[0]|=(1u<<26);                                   /* Hub */
     if (multi_tt&&g_xhci.speed_class==XHCI_SPEED_HIGH) slot[0]|=(1u<<25);   /* MTT */
     slot[1]=(slot[1]&0x00FFFFFFu)|((uint32_t)port_count<<24);
@@ -1256,17 +1536,8 @@ static int configuration_has_hub(const uint8_t *config,uint16_t length,uint8_t *
 
 static void hub_delay(uint8_t units_2ms)
 {
-    uint32_t units=units_2ms?units_2ms:1u,ticks=units*16u;
-    if (g_xhci.runtime) {
-        uint32_t start=xhci_mf_now();
-        for (uint32_t s=0;s<XHCI_MFINDEX_SPIN_LIMIT;++s) {
-            uint32_t now=xhci_mf_now();
-            if (((now-start)&XHCI_MFINDEX_MASK)>=ticks) return;
-            xhci_pause();
-        }
-    }
-    for (uint32_t n=0;n<units;++n)
-        for (volatile uint32_t i=0;i<300000u;++i) xhci_pause();
+    uint32_t units=units_2ms?units_2ms:1u;
+    (void)xhci_wait_microframes(units*16u);
 }
 
 static int hub_get_port_status(uint8_t port,uint16_t *status_out,uint16_t *change_out)
@@ -1295,8 +1566,8 @@ static int hub_reset_downstream_port(uint8_t port,uint8_t hub_speed,
         if (!hub_set_port_feature(port,8u)) return 0;
         hub_delay(power_good);
     }
-    if (!hub_set_port_feature(port,ss_hub?28u:4u)) return 0;
-    for (uint32_t a=0;a<XHCI_HUB_WAIT_LIMIT;++a) {
+    if (!hub_set_port_feature(port,4u)) return 0;               /* PORT_RESET */
+    for (uint64_t t0=timer_us();timer_us()-t0<XHCI_PORT_TIMEOUT_US;) {
         if (!hub_get_port_status(port,&ps,&pc)||!(ps&1u)) return 0;
         if (!ss_hub) {
             if (!(ps&(1u<<4))&&(ps&(1u<<1))) {
@@ -1306,6 +1577,7 @@ static int hub_reset_downstream_port(uint8_t port,uint8_t hub_speed,
                 if (!*device_speed_out) return 0;
                 hub_clear_port_feature(port,16u);
                 hub_clear_port_feature(port,20u);
+                (void)xhci_wait_microframes(160u);      /* reset recovery */
                 return 1;
             }
         } else {
@@ -1316,11 +1588,13 @@ static int hub_reset_downstream_port(uint8_t port,uint8_t hub_speed,
                 *device_speed_out=speed_id_for(3u,cls);
                 if (!*device_speed_out) return 0;
                 hub_clear_port_feature(port,16u);
+                hub_clear_port_feature(port,20u);
                 hub_clear_port_feature(port,29u);
+                (void)xhci_wait_microframes(160u);
                 return 1;
             }
         }
-        for (volatile uint32_t d=0;d<100000u;++d) xhci_pause();
+        (void)xhci_wait_microframes(16u);
     }
     return 0;
 }
@@ -1361,13 +1635,13 @@ static int enumerate_hub_children(uint8_t root_port,uint32_t route_string,
                 tt_slot=hub.slot_id; tt_port=(uint8_t)port; tt_time=tt_think;
             }
         if (enumerate_usb_device(root_port,child_speed,
-            route_string|((uint32_t)port<<(4u*(hub_depth+1u))),
+            route_string|((uint32_t)(port>15u?15u:port)<<(4u*hub_depth)),
             hub.slot_id,(uint8_t)port,hub.speed,tt_think,
             tt_slot,tt_port,tt_time,(uint8_t)(hub_depth+1u))) found=1;
         }
     }
     restore_device_snapshot(&hub);
-    if (found) return 1;     /* the hub must stay configured for its keyboard(s) */
+    if (found) { slot_record(); return 1; }   /* hub stays for its keyboard(s) */
     disable_active_slot();
     return 0;
 }
@@ -1379,13 +1653,12 @@ static int enumerate_usb_device(uint8_t root_port,uint8_t speed,
     uint8_t upstream_tt_think,uint8_t hub_depth)
 {
     uint8_t *device_desc,*config_header;
-    uint8_t device_class=0,config_value=0,iface=0,endpoint_id=0;
-    uint8_t packet_size=0,interval=0,boot_protocol=0;
-    uint8_t hub_multi_tt=0;
+    uint8_t device_class=0,config_value=0;
+        uint8_t hub_multi_tt=0;
     uint8_t hub_desc_type,hub_ports,hub_power_good,hub_tt_think=0;
     uint8_t speed_class;
     int config_is_hub=0;
-    uint16_t report_length=0,total_length,hub_chars,ep0_packet;
+    uint16_t total_length,hub_chars,ep0_packet;
     uint16_t vid=0,pid=0;
 
     (void)parent_hub_think; (void)upstream_tt_think;
@@ -1496,6 +1769,12 @@ static int enumerate_usb_device(uint8_t root_port,uint8_t speed,
             g_xhci.status="xHCI: SET_CONFIGURATION failed for hub";
             goto fail;
         }
+        /* SuperSpeed hubs cannot route packets before SET_HUB_DEPTH. */
+        if (speed_class>=XHCI_SPEED_SUPER &&
+            !control_transfer(0x20u,12u,hub_depth,0u,0,0)) {
+            g_xhci.status="xHCI: SET_HUB_DEPTH failed";
+            goto fail;
+        }
         hub_desc_type=(speed_class>=XHCI_SPEED_SUPER)?0x2Au:0x29u;
         if (!control_transfer(0xA0u,6u,(uint16_t)((uint16_t)hub_desc_type<<8),
                               0u,hub_desc,desc_len)) {
@@ -1511,7 +1790,8 @@ static int enumerate_usb_device(uint8_t root_port,uint8_t speed,
         }
         if (speed_class==XHCI_SPEED_HIGH)
             hub_tt_think=(uint8_t)((hub_chars>>5)&3u);
-        if (!update_hub_context(hub_ports,hub_multi_tt,hub_tt_think)) {
+        (void)hub_multi_tt;
+        if (!update_hub_context(hub_ports,0u,hub_tt_think)) {
             g_xhci.status="xHCI: updating hub Slot Context failed";
             goto fail;
         }
@@ -1523,6 +1803,7 @@ static int enumerate_usb_device(uint8_t root_port,uint8_t speed,
                 hub_delay(hub_power_good);
             }
         }
+        (void)xhci_wait_microframes(800u);              /* 100 ms debounce */
         g_xhci.status="xHCI: scanning downstream hub ports";
         if (enumerate_hub_children(root_port,route_string,hub_depth,hub_ports,
                 hub_power_good,(uint8_t)(hub_chars&3u),hub_tt_think,
@@ -1531,122 +1812,138 @@ static int enumerate_usb_device(uint8_t root_port,uint8_t speed,
         return 0;
     }
 
-    g_xhci.status="xHCI: searching HID keyboard interface";
-    if (!find_keyboard_interface(g_xhci.config_buffer,total_length,&config_value,
-            &iface,&endpoint_id,&packet_size,&interval,&boot_protocol,&report_length)) {
-        g_xhci.status="xHCI: USB device has no supported HID keyboard interface";
-        goto fail;
-    }
-    if (g_xhci.diag) {
-        print("[XHCI]   keyboard iface "); print_int(iface);
-        print(" dci "); print_int(endpoint_id);
-        print(" maxp "); print_int(packet_size);
-        print(" boot "); print_int(boot_protocol); print("\n");
-    }
-    g_xhci.keyboard_interface=iface;
-    g_xhci.keyboard_endpoint_id=endpoint_id;
-    g_xhci.keyboard_packet_size=packet_size;
-    g_xhci.keyboard_interval=interval;
-    g_xhci.keyboard_boot_protocol=boot_protocol;
-    g_xhci.keyboard_report_descriptor_length=report_length;
-    g_xhci.keyboard_report_id=g_xhci.keyboard_report_offset=0;
+    g_xhci.status="xHCI: searching HID interfaces";
+    {
+        hid_iface_t list[XHCI_HID_IFACES];
+        uint32_t n=list_hid_interfaces(g_xhci.config_buffer,total_length,list);
+        int kbd=-1,mouse=-1,kbd_entry=-1;
+        static uint8_t kdesc[256];
+        uint16_t kdesc_len=0;
+        if (!n) goto no_hid;
+        if (!control_transfer(0x00u,9u,config_value,0u,0,0)) {
+            g_xhci.status="xHCI: SET_CONFIGURATION failed for HID device";
+            goto fail;
+        }
+        /* Keyboard: boot-keyboard interfaces first, then any other HID one. */
+        for (uint32_t pass=0;pass<2u&&kbd<0;++pass) {
+            for (uint32_t i=0;i<n&&kbd<0;++i) {
+                const hid_iface_t *h=&list[i];
+                int boot=(h->subclass==1u&&h->protocol==1u);
+                if (h->protocol==2u||(pass==0u)!=(h->protocol==1u)) continue;
+                /* Read the real report format. Many keyboards accept
+                   SET_PROTOCOL(Boot) and keep sending report-ID packets. */
+                if (h->subclass==1u) (void)control_transfer(0x21u,0x0Bu,1u,h->iface,0,0);
+                if (read_report_descriptor(h->iface,h->report_length)&&
+                    hid_parse_keyboard_layout(g_xhci.control_buffer,h->report_length,
+                                              &g_xhci.kbd_layout,-1)) {
+                    if (g_xhci.kbd_layout.has_id)
+                        (void)hid_parse_keyboard_layout(g_xhci.control_buffer,h->report_length,
+                            &g_xhci.kbd_layout2,(int)g_xhci.kbd_layout.report_id);
+                    kbd=(int)i;
+                    kdesc_len=h->report_length<sizeof(kdesc)?h->report_length:(uint16_t)sizeof(kdesc);
+                    for (uint32_t j=0;j<kdesc_len;++j) kdesc[j]=g_xhci.control_buffer[j];
+                } else if (boot&&control_transfer(0x21u,0x0Bu,0u,h->iface,0,0)) {
+                    g_xhci.kbd_layout.valid=0;
+                    kbd=(int)i;
+                }
+            }
+        }
+        /* Mouse: same idea on the remaining interfaces. */
+        for (uint32_t i=0;i<n&&mouse<0;++i) {
+            const hid_iface_t *h=&list[i];
+            if ((int)i==kbd||h->protocol==1u) continue;
+            if (h->subclass==1u) (void)control_transfer(0x21u,0x0Bu,1u,h->iface,0,0);
+            if (h->report_length&&h->report_length<=XHCI_CONTROL_BUFFER_SIZE&&
+                control_transfer(0x81u,6u,0x2200u,h->iface,g_xhci.control_buffer,h->report_length)&&
+                hid_parse_mouse_layout(g_xhci.control_buffer,h->report_length,
+                                       &g_xhci.mouse_layout))
+                mouse=(int)i;
+            else if (h->subclass==1u&&h->protocol==2u&&
+                     control_transfer(0x21u,0x0Bu,0u,h->iface,0,0)) {
+                g_xhci.mouse_layout.valid=0;
+                mouse=(int)i;
+            }
+        }
+        if (kbd<0&&mouse<0) goto no_hid;
 
-    g_xhci.status="xHCI: configuring keyboard interrupt endpoint";
-    if (!configure_keyboard_endpoint()) {
-        g_xhci.status="xHCI: Configure Endpoint failed for keyboard";
-        goto fail;
-    }
-    g_xhci.status="xHCI: SET_CONFIGURATION";
-    if (!control_transfer(0x00u,9u,config_value,0u,0,0)) {
-        g_xhci.status="xHCI: SET_CONFIGURATION failed for HID device";
-        goto fail;
-    }
-    if (boot_protocol) {
-        if (!control_transfer(0x21u,0x0Bu,0u,iface,0,0)) {
-            g_xhci.status="xHCI: SET_PROTOCOL(Boot) failed";
-            goto fail;
+        for (int is_mouse=0;is_mouse<2;++is_mouse) {
+            int pick=is_mouse?mouse:kbd;
+            const hid_iface_t *h;
+            if (pick<0) continue;
+            h=&list[pick];
+            if (g_xhci.diag) {
+                print(is_mouse?"[XHCI]   mouse iface ":"[XHCI]   keyboard iface ");
+                print_int(h->iface); print(" dci "); print_int(h->dci);
+                print(" maxp "); print_int(h->maxp);
+                if (is_mouse) {
+                    print(g_xhci.mouse_layout.valid?" report id ":" boot ");
+                    print_int(g_xhci.mouse_layout.valid?g_xhci.mouse_layout.report_id:1);
+                } else {
+                    print(g_xhci.kbd_layout.valid?" report id ":" boot ");
+                    print_int(g_xhci.kbd_layout.valid?g_xhci.kbd_layout.report_id:1);
+                }
+                print("\n");
+            }
+            g_xhci.stash_is_mouse=(uint8_t)is_mouse;
+            g_xhci.keyboard_interface=h->iface;
+            g_xhci.keyboard_endpoint_id=h->dci;
+            g_xhci.keyboard_packet_size=h->maxp;
+            g_xhci.keyboard_interval=h->interval;
+            g_xhci.keyboard_use_layout=(uint8_t)(!is_mouse&&g_xhci.kbd_layout.valid);
+            g_xhci.status="xHCI: configuring HID interrupt endpoint";
+            if (!configure_keyboard_endpoint()) {
+                g_xhci.status="xHCI: Configure Endpoint failed for HID device";
+                if (is_mouse&&kbd_entry>=0) break;      /* keep the keyboard */
+                goto fail;
+            }
+            (void)control_transfer(0x21u,0x0Au,0u,h->iface,0,0); /* may stall */
+            if (!keyboard_stash()) {
+                g_xhci.status="xHCI: too many USB HID devices";
+                if (is_mouse&&kbd_entry>=0) break;
+                goto fail;
+            }
+            if (!is_mouse) {
+                for (uint32_t i=0;i<g_xhci.keyboard_count;++i)
+                    if (g_xhci.keyboards[i].used&&g_xhci.keyboards[i].slot_id==g_xhci.slot_id)
+                        kbd_entry=(int)i;
+                if (kbd_entry>=0) {
+                    xhci_keyboard_t *k=&g_xhci.keyboards[kbd_entry];
+                    k->desc_len=kdesc_len;
+                    for (uint32_t j=0;j<kdesc_len;++j) k->desc[j]=kdesc[j];
+                }
+            }
         }
-    } else {
-        if (!report_length||report_length>XHCI_CONFIG_LIMIT) {
-            g_xhci.status="xHCI: HID report descriptor length unsupported";
-            goto fail;
+        /* The mouse setup used EP0 too: resync the keyboard's ring position. */
+        if (kbd_entry>=0) {
+            g_xhci.keyboards[kbd_entry].ep0_index=g_xhci.ep0_index;
+            g_xhci.keyboards[kbd_entry].ep0_cycle=g_xhci.ep0_cycle;
         }
-        if (!control_transfer(0x81u,6u,0x2200u,iface,g_xhci.config_buffer,report_length)) {
-            g_xhci.status="xHCI: GET_DESCRIPTOR(HID Report) failed";
-            goto fail;
-        }
-        if (!hid_parse_keyboard_layout(g_xhci.config_buffer,report_length,
-                                       &g_xhci.kbd_layout)) {
-            g_xhci.status="xHCI: HID report descriptor has no usable keyboard layout";
-            goto fail;
-        }
-        g_xhci.keyboard_use_layout=1;
-        g_xhci.keyboard_report_id=g_xhci.kbd_layout.report_id;
-        g_xhci.keyboard_report_offset=0;
-        if (g_xhci.diag) {
-            print("[XHCI]   report layout: id "); print_int(g_xhci.kbd_layout.report_id);
-            print(" bitmaps "); print_int(g_xhci.kbd_layout.nsegs);
-            print(" keys "); print_int(g_xhci.kbd_layout.arr_count);
-            print(" bytes "); print_int(g_xhci.kbd_layout.report_bytes);
-            print("\n");
-        }
-    }
-    (void)control_transfer(0x21u,0x0Au,0u,iface,0,0);
-    g_xhci.keyboard_pending=0;
-    if (!keyboard_stash()) {
-        g_xhci.status="xHCI: too many USB keyboards";
-        goto fail;
     }
     if (parent_hub_slot) g_xhci.keyboard_via_hub=1;
     clear_active_device_fields();
     return 1;
 
+no_hid:
+    g_xhci.status="xHCI: USB device has no supported keyboard or mouse";
+    disable_active_slot();
+    return 0;
 fail:
+    g_xhci.enum_error=1;
     g_xhci.last_error = g_xhci.status;
     if (g_xhci.diag) { print("[XHCI]   device rejected: "); print(g_xhci.status); print("\n"); }
     disable_active_slot();
     return 0;
 fail_no_slot:
+    g_xhci.enum_error=1;
     clear_active_device_fields();
     return 0;
 }
 
 static int xhci_wait_microframes(uint32_t ticks)
 {
-    uint32_t start;
-    if (!g_xhci.runtime||!ticks) return ticks==0u;
-    start=xhci_mf_now();
-    for (uint32_t i=0;i<XHCI_MFINDEX_SPIN_LIMIT;++i) {
-        uint32_t now=xhci_mf_now();
-        if (((now-start)&XHCI_MFINDEX_MASK)>=ticks) return 1;
-        xhci_pause();
-    }
-    return 0;
-}
-static int xhci_any_root_port_connected(void)
-{
-    for (uint32_t p=1;p<=g_xhci.max_ports;++p) {
-        uint32_t off=XHCI_PORTSC_BASE+(p-1u)*XHCI_PORTSC_STRIDE;
-        if (mmio_read32(g_xhci.op,off)&XHCI_PORT_CCS) return 1;
-    }
-    return 0;
-}
-static int xhci_wait_for_root_connection(uint32_t max_ticks)
-{
-    uint32_t start,last=0;
-    if (xhci_any_root_port_connected()) return 1;
-    start=xhci_mf_now();
-    for (uint32_t s=0;s<XHCI_MFINDEX_SPIN_LIMIT;++s) {
-        uint32_t now=xhci_mf_now();
-        uint32_t elapsed=(now-start)&XHCI_MFINDEX_MASK;
-        if (elapsed-last>=16u) {
-            if (xhci_any_root_port_connected()) return 1;
-            last=elapsed;
-        }
-        if (elapsed>=max_ticks) return xhci_any_root_port_connected();
-        xhci_pause();
-    }
-    return xhci_any_root_port_connected();
+    uint64_t start=timer_us(),us=(uint64_t)ticks*125ull;
+    while (timer_us()-start<us) xhci_pause();
+    return 1;
 }
 static void xhci_port_clear_changes(uint32_t off)
 {
@@ -1655,127 +1952,119 @@ static void xhci_port_clear_changes(uint32_t off)
     mmio_write32(g_xhci.op,off,(v&XHCI_PORT_PP)|XHCI_PORT_CHANGE_BITS);
 }
 
-
-
-static void xhci_prepare_root_ports(uint32_t connect_wait)
+static void xhci_prepare_root_ports(void)
 {
-    uint32_t powered=0, failed=0;
+    uint32_t powered=0;
     for (uint32_t p=1;p<=g_xhci.max_ports;++p) {
         uint32_t off=XHCI_PORTSC_BASE+(p-1u)*XHCI_PORTSC_STRIDE;
         uint32_t v=mmio_read32(g_xhci.op,off);
-
         if (!(v&XHCI_PORT_PP)) {
-            mmio_write32(g_xhci.op,off,(v&XHCI_PORT_CHANGE_BITS)|XHCI_PORT_PP);
+            mmio_write32(g_xhci.op,off,XHCI_PORT_PP);
             ++powered;
-            (void)xhci_wait_microframes(160u);
-            v=mmio_read32(g_xhci.op,off);
-            if (!(v&XHCI_PORT_PP)) {
-                mmio_write32(g_xhci.op,off,(v&XHCI_PORT_CHANGE_BITS));
-                (void)xhci_wait_microframes(160u);
-                mmio_write32(g_xhci.op,off,(v&XHCI_PORT_CHANGE_BITS)|XHCI_PORT_PP);
-                (void)xhci_wait_microframes(160u);
-                v=mmio_read32(g_xhci.op,off);
-                if (!(v&XHCI_PORT_PP)) ++failed;
-            }
         }
-        xhci_port_clear_changes(off);
     }
-    if (powered) (void)xhci_wait_microframes(1600u);
-    g_xhci.status="xHCI: waiting for root-port connection detection";
-    (void)xhci_wait_for_root_connection(connect_wait);
+    if (powered) (void)xhci_wait_microframes(160u);
 }
 
-static int xhci_scan_root_ports(uint32_t connect_wait)
+static void port_enumerate(uint8_t p)
 {
-    g_xhci.root_connected_ports=0;
-    g_xhci.root_reset_ports=0;
-    xhci_stage("ports");
-    xhci_prepare_root_ports(connect_wait);
-    g_xhci.status="xHCI started; scanning protocol-defined root ports";
+    uint32_t off=XHCI_PORTSC_BASE+((uint32_t)p-1u)*XHCI_PORTSC_STRIDE;
+    uint8_t proto=g_xhci.port_protocol[p],speed=0;
+    int ok=0;
+
+    if (g_xhci.diag) {
+        print("[XHCI] connected root port "); print_int(p);
+        print(" (protocol USB"); print_int(proto); print(")\n");
+        dbg_hex("[XHCI]   PORTSC=",mmio_read32(g_xhci.op,off));
+    }
+    if (proto!=2u&&proto!=3u) { g_xhci.port_done[p]=1; return; }
+
+    g_xhci.protocol_major=proto;
+    g_xhci.status=(proto==2u)?
+        "xHCI: USB2 root port connected; issuing Port Reset":
+        "xHCI: USB3 root port connected; issuing Warm Port Reset";
+    g_xhci.enum_error=0;
+    if (!port_reset(p,proto,&speed)) {
+        g_xhci.enum_error=1;
+        g_xhci.last_error="xHCI: root port reset failed";
+    } else {
+        ++g_xhci.root_reset_ports;
+        (void)xhci_wait_microframes(400u);              /* reset recovery */
+        ok=enumerate_usb_device(p,speed,0u,0u,0u,0u,0u,0u,0u,0u,0u);
+        xhci_port_clear_changes(off);
+    }
+    /* A found keyboard wins even if a sibling behind the same hub failed. */
+    if (ok || !g_xhci.enum_error) { g_xhci.port_done[p]=1; return; }
+    ++g_xhci.port_tries[p];
+    g_xhci.port_retry_us[p]=timer_us()+XHCI_PORT_RETRY_US;
+}
+
+/* Handle connects and disconnects (hot plug), and retry failed ports. */
+static void xhci_scan_root_ports(void)
+{
+    uint32_t connected=0;
     for (uint32_t p=1;p<=g_xhci.max_ports&&p<=255u;++p) {
         uint32_t off=XHCI_PORTSC_BASE+(p-1u)*XHCI_PORTSC_STRIDE;
         uint32_t portsc=mmio_read32(g_xhci.op,off);
-        uint8_t proto=g_xhci.port_protocol[p];
-        uint8_t speed=0;
-        if (!(portsc&XHCI_PORT_CCS)) continue;
-        ++g_xhci.root_connected_ports;
-        if (g_xhci.diag) {
-            print("[XHCI] connected root port "); print_int(p);
-            print(" (protocol USB"); print_int(proto); print(")\n");
-            dbg_hex("[XHCI]   PORTSC=",portsc);
-        }
-
-        if (proto!=2u&&proto!=3u) {
-            if (port_reset((uint8_t)p,2u,&speed)) proto=2u;
-            else if (port_reset((uint8_t)p,3u,&speed)) proto=3u;
-            else continue;
-        } else {
-            g_xhci.protocol_major=proto;
-            g_xhci.status=(proto==2u)?
-                "xHCI: USB2 root port connected; issuing Port Reset":
-                "xHCI: USB3 root port connected; issuing Warm Port Reset";
-            if (!port_reset((uint8_t)p,proto,&speed)) {
-                (void)xhci_wait_microframes(1600u);
-                xhci_port_clear_changes(off);
-                if (!port_reset((uint8_t)p,proto,&speed)) continue;
+        if (!(portsc&XHCI_PORT_CCS) || (portsc&(1u<<17))) {   /* gone/changed */
+            if (g_xhci.port_done[p]||g_xhci.port_tries[p]) {
+                port_release((uint8_t)p);
+                g_xhci.port_done[p]=g_xhci.port_tries[p]=0;
             }
-        }
-        if (speed >= 1u && speed <= 3u) {
-            proto = 2u;
-        }
-
-        g_xhci.port_protocol[p]=proto;
-        g_xhci.protocol_major=proto;
-        ++g_xhci.root_reset_ports;
-        g_xhci.status="xHCI: reset complete; speed valid; enumerating device";
-
-        g_xhci.status="xHCI: reset complete; speed valid; enumerating device";
-        
-        (void)xhci_wait_microframes(400);
-                    
-        if (!enumerate_usb_device((uint8_t)p,speed,0u,0u,0u,0u,0u,0u,0u,0u,0u))
             xhci_port_clear_changes(off);
+            portsc=mmio_read32(g_xhci.op,off);
+        }
+        if (!(portsc&XHCI_PORT_CCS)) continue;
+        ++connected;
+        if (g_xhci.port_done[p]||g_xhci.port_tries[p]>=XHCI_PORT_ATTEMPTS) continue;
+        if (g_xhci.port_tries[p]&&timer_us()<g_xhci.port_retry_us[p]) continue;
+        port_enumerate((uint8_t)p);
     }
-    if (g_xhci.keyboard_count) {
+    g_xhci.root_connected_ports=connected;
+}
+
+static int controller_keyboards(void)
+{
+    int n=0;
+    for (uint32_t i=0;i<g_xhci.keyboard_count;++i) n+=g_xhci.keyboards[i].used&&!g_xhci.keyboards[i].is_mouse;
+    return n;
+}
+
+static void controller_update_status(void)
+{
+    if (controller_keyboards())
         g_xhci.status=g_xhci.keyboard_via_hub?
             "USB HID keyboard ready behind USB hub":
             "USB HID keyboard ready on root port";
-        return 1;
-    }
-    if (!g_xhci.root_connected_ports)
-        g_xhci.status="xHCI running; no connected devices on protocol-defined root ports";
-    else if (!g_xhci.root_reset_ports)
-        g_xhci.status="xHCI: connected root port(s) were found but reset failed";
+    else if (!g_xhci.root_connected_ports)
+        g_xhci.status="running, nothing connected";
     else if (g_xhci.last_error)
-        g_xhci.status = g_xhci.last_error;
-    else if (!g_xhci.hubs_seen)
-        g_xhci.status="xHCI: root devices enumerated, no supported HID keyboard found";
-    else if (!g_xhci.hub_connected_ports&&g_xhci.hub_status_errors)
-        g_xhci.status="xHCI: hub found, but GET_PORT_STATUS requests failed";
-    else if (!g_xhci.hub_connected_ports)
-        g_xhci.status="xHCI: hub found, but no downstream device is connected";
-    else if (!g_xhci.hub_reset_ports)
-        g_xhci.status="xHCI: hub downstream port reset failed";
+        g_xhci.status=g_xhci.last_error;
     else
-        g_xhci.status="xHCI: hub tree scanned, no supported HID keyboard found";
-    return 0;
+        g_xhci.status="no USB keyboard on this controller";
 }
 
-static int controller_try_device(const pci_dev_t *dev)
+static void controller_halt(void)
+{
+    if (g_xhci.op)
+        mmio_write32(g_xhci.op,XHCI_USBCMD,
+            mmio_read32(g_xhci.op,XHCI_USBCMD)&~XHCI_CMD_RUN);
+}
+
+static int controller_bring_up(const pci_dev_t *dev)
 {
     uint64_t bar=0;
     int is64=0;
-    if (!pci_enable_mem_busmaster(dev)) {
-        g_xhci.status="xHCI PCI: could not enable memory/bus mastering";
-        return 0;
-    }
     if (!pci_set_power_d0(dev)) {
         g_xhci.status="xHCI PCI: failed to force D0 power state";
         return 0;
     }
+    if (!pci_enable_mem_busmaster(dev)) {
+        g_xhci.status="xHCI PCI: could not enable memory/bus mastering";
+        return 0;
+    }
     for (unsigned int i=0;i<6u;++i) {
         if (!pci_get_mmio_bar(dev,i,&bar,&is64)) continue;
-        if (is64) ++i;
         break;
     }
     if (!bar || bar >= MMU_IDENTITY_MAP_LIMIT ||
@@ -1783,9 +2072,7 @@ static int controller_try_device(const pci_dev_t *dev)
         g_xhci.status="xHCI PCI: MMIO BAR is outside the 4 TiB identity map";
         return 0;
     }
-    print("[XHCI]   mapping mmio\n");
     mmu_mark_mmio_uncached(bar,XHCI_MMIO_MAP_SIZE);
-
     {
         volatile uint8_t *probe=(volatile uint8_t *)(uintptr_t)bar;
         uint32_t caplen=*(volatile uint32_t *)(probe+XHCI_CAP_CAPLENGTH);
@@ -1794,65 +2081,85 @@ static int controller_try_device(const pci_dev_t *dev)
             return 0;
         }
     }
-
-    zero_bytes(&g_xhci,sizeof(g_xhci));
-    g_xhci.initialized=1;
-    g_xhci.diag=1;
     xhci_stage("start");
-    if (!controller_start((volatile uint8_t *)(uintptr_t)bar)) return 0;
-    g_xhci.controller_running=1;
-    g_xhci.rescan_countdown=XHCI_RESCAN_INTERVAL;
-    g_xhci.full_retry_countdown=XHCI_FULL_RETRY_INTERVAL;
-
-    {
-        uint32_t sts=mmio_read32(g_xhci.op,XHCI_USBSTS);
-        if (sts&(1u<<2)) {   /* HSE */
-            g_xhci.status="xHCI: Host System Error right after RUN";
-            return 0;
-        }
-        if (sts&XHCI_STS_HALTED) {
-            g_xhci.status="xHCI: controller halted right after RUN";
-            return 0;
-        }
+    if (!controller_start((volatile uint8_t *)(uintptr_t)bar)) { controller_halt(); return 0; }
+    if (mmio_read32(g_xhci.op,XHCI_USBSTS)&(XHCI_STS_HSE|XHCI_STS_HALTED)) {
+        g_xhci.status="xHCI: controller error right after RUN";
+        controller_halt();
+        return 0;
     }
+    g_xhci.controller_running=1;
+    xhci_prepare_root_ports();
+    return 1;
+}
 
-    return xhci_scan_root_ports(XHCI_ROOT_CONNECT_WAIT);
+/* Devices appear at different times (a flash drive long before a keyboard):
+   wait until the set of connected ports stays unchanged for a while. */
+static void xhci_wait_for_connections(void)
+{
+    uint64_t start=timer_us(),changed=start;
+    uint32_t last=0;
+    for (;;) {
+        uint32_t sig=0;
+        uint64_t now;
+        for (uint32_t c=0;c<g_controller_count;++c) {
+            g_cur=&g_controllers[c];
+            if (!g_xhci.controller_running) continue;
+            for (uint32_t p=1;p<=g_xhci.max_ports;++p)
+                if (mmio_read32(g_xhci.op,XHCI_PORTSC_BASE+(p-1u)*XHCI_PORTSC_STRIDE)&XHCI_PORT_CCS)
+                    sig=sig*31u+c*256u+p;
+        }
+        now=timer_us();
+        if (sig!=last) { last=sig; changed=now; }
+        if (now-start>=1500000ull) return;
+        if (now-start>=400000ull && now-changed>=200000ull) return;
+        xhci_pause();
+    }
 }
 
 int xhci_init(void)
 {
-    pci_dev_t controllers[XHCI_MAX_CONTROLLERS];
+    static uint8_t done;
+    pci_dev_t devs[XHCI_MAX_CONTROLLERS];
     int count;
-    if (g_xhci.ready) return 1;
+    if (done) return xhci_keyboard_ready();
     if (!pmm_is_ready()) {
         g_xhci.status="PMM is not initialized; xHCI DMA unavailable";
         return 0;
     }
-    if (g_xhci.initialized) {
-        if (g_xhci.controller_running) return 0;
-        if (g_xhci.full_retry_countdown) { --g_xhci.full_retry_countdown; return 0; }
-        g_xhci.initialized=0;
-    }
-    g_xhci.initialized=1;
-    g_xhci.full_retry_countdown=XHCI_FULL_RETRY_INTERVAL;
-    count=pci_scan_xhci(controllers,XHCI_MAX_CONTROLLERS);
+    done=1;
+    count=pci_scan_xhci(devs,XHCI_MAX_CONTROLLERS);
     if (count<=0) {
         g_xhci.status="No PCI xHCI controller found";
         return 0;
     }
+    g_controller_count=(uint32_t)count;
+    print("[XHCI] input driver v3 (F12 shows raw keyboard reports)\n");
+    /* Start every controller first, then enumerate them all. */
     for (int i=0;i<count;++i) {
-        int ok;
-        print("[XHCI] Trying controller at PCI ");
-        print_int(controllers[i].bus);   print(":");
-        print_int(controllers[i].slot);  print(".");
-        print_int(controllers[i].func);  print("\n");
-
-        ok=controller_try_device(&controllers[i]);
-        g_xhci.diag=0;
-        if (ok) return 1;
+        g_cur=&g_controllers[i];
+        zero_bytes(g_cur,sizeof(*g_cur));
+        g_xhci.initialized=1;
+        g_xhci.diag=1;
+        g_xhci.pci_bus=devs[i].bus; g_xhci.pci_slot=devs[i].slot; g_xhci.pci_func=devs[i].func;
+        print("[XHCI] Starting controller at PCI ");
+        print_int(devs[i].bus);   print(":");
+        print_int(devs[i].slot);  print(".");
+        print_int(devs[i].func);  print("\n");
+        if (!controller_bring_up(&devs[i])) {
+            print("[XHCI]   failed: "); print(g_xhci.status); print("\n");
+        }
     }
-    if (!g_xhci.status) g_xhci.status="xHCI controllers found but initialization failed";
-    return 0;
+    xhci_wait_for_connections();
+    for (int i=0;i<count;++i) {
+        g_cur=&g_controllers[i];
+        if (!g_xhci.controller_running) continue;
+        xhci_scan_root_ports();
+        controller_update_status();
+        g_xhci.next_port_scan_us=timer_us()+XHCI_PORT_SCAN_US;
+        g_xhci.diag=0;
+    }
+    return xhci_keyboard_ready();
 }
 
 static xhci_keyboard_t *keyboard_find(uint8_t slot,uint8_t ep)
@@ -1862,6 +2169,59 @@ static xhci_keyboard_t *keyboard_find(uint8_t slot,uint8_t ep)
         if (k->used && k->slot_id==slot && k->endpoint_id==ep) return k;
     }
     return 0;
+}
+
+static uint8_t g_raw_dump;          /* toggled with F12 */
+
+static void print_byte(uint8_t v)
+{
+    static const char hex[]="0123456789ABCDEF";
+    char t[4]={' ',hex[v>>4],hex[v&15u],0};
+    print(t);
+}
+
+static void dump_report(const volatile uint8_t *data,uint32_t len,uint32_t source)
+{
+    print("[KB "); print_int(source); print("] len "); print_int(len); print(":");
+    for (uint32_t i=0;i<len&&i<20u;++i) print_byte(data[i]);
+    print("\n");
+}
+
+static void dump_keyboards(void)
+{
+    xhci_state_t *saved=g_cur;
+    for (uint32_t c=0;c<g_controller_count;++c) {
+        g_cur=&g_controllers[c];
+        for (uint32_t i=0;i<g_xhci.keyboard_count;++i) {
+            const xhci_keyboard_t *k=&g_xhci.keyboards[i];
+            if (!k->used||k->is_mouse) continue;
+            print("[KB "); print_int(keyboard_source(k));
+            print("] PCI "); print_int(g_xhci.pci_bus); print(":"); print_int(g_xhci.pci_slot);
+            print("."); print_int(g_xhci.pci_func);
+            print(" port "); print_int(k->root_port); print(" iface "); print_int(k->iface);
+            print(k->use_layout?" report id ":" BOOT ");
+            print_int(k->use_layout?k->layout.report_id:0);
+            print(" maxp "); print_int(k->packet_size);
+            print("\n  desc "); print_int(k->desc_len); print(":");
+            for (uint32_t j=0;j<k->desc_len;++j) print_byte(k->desc[j]);
+            print("\n");
+        }
+    }
+    g_cur=saved;
+}
+
+static void keyboard_emit(const xhci_keyboard_t *k,const uint8_t report[8])
+{
+    static uint8_t f12_was;
+    uint8_t f12=0;
+    for (int i=2;i<8;++i) f12|=(uint8_t)(report[i]==0x45u);
+    if (f12&&!f12_was) {
+        g_raw_dump=(uint8_t)!g_raw_dump;
+        print(g_raw_dump?"\n[KB] raw dump ON (F12 to stop)\n":"\n[KB] raw dump OFF\n");
+        if (g_raw_dump) dump_keyboards();
+    }
+    f12_was=f12;
+    keyboard_usb_hid_submit_report_from(keyboard_source(k),report);
 }
 
 static void keyboard_handle_event(const xhci_trb_t *ev)
@@ -1883,6 +2243,7 @@ static void keyboard_handle_event(const xhci_trb_t *ev)
     ++k->events;
     ++g_xhci.dbg_xfer_events;
     g_xhci.last_xfer_cc=cc;
+    if (!k->pending) return;
     if (cc==XHCI_CC_SUCCESS||cc==XHCI_CC_SHORT_PACKET) {
         uint32_t received=(residual<=k->queue_len)?
             (uint32_t)k->queue_len-residual:0u;
@@ -1890,21 +2251,33 @@ static void keyboard_handle_event(const xhci_trb_t *ev)
         volatile uint8_t *src=(volatile uint8_t *)k->report_buffer;
         k->errors=0;
         __asm__ volatile("mfence" ::: "memory");
-        if (k->use_layout) {
-            uint8_t raw[256];
+        if (g_raw_dump&&!k->is_mouse) dump_report(src,received,keyboard_source(k));
+        if (k->is_mouse) {
+            static uint8_t mraw[1024];
+            int dx,dy,buttons;
+            if (received>sizeof(mraw)) received=sizeof(mraw);
+            for (uint32_t i=0;i<received;++i) mraw[i]=src[i];
+            if (hid_decode_mouse(&k->mouse,mraw,received,&dx,&dy,&buttons)) {
+                ++g_xhci.dbg_reports;
+                mouse_usb_report(dx,dy,buttons);
+            }
+        } else if (k->use_layout) {
+            static uint8_t raw[1024];
             if (received>sizeof(raw)) received=sizeof(raw);
             for (uint32_t i=0;i<received;++i) raw[i]=src[i];
-            if (hid_layout_to_boot(&k->layout,raw,received,report)) {
+            if (hid_layout_to_boot(&k->layout,raw,received,report)||
+                hid_layout_to_boot(&k->layout2,raw,received,report)) {
                 ++g_xhci.dbg_reports;
-                keyboard_usb_hid_submit_boot_report(report);
+                keyboard_emit(k,report);
             }
         } else if (received>=8u) {
             for (unsigned int i=0;i<8u;++i) report[i]=src[i];
             ++g_xhci.dbg_reports;
-            keyboard_usb_hid_submit_boot_report(report);
+            keyboard_emit(k,report);
         }
     } else {
         ++k->errors;
+        k->fail_cc=cc;
         ++g_xhci.dbg_xfer_errors;
         k->need_recover=1;
     }
@@ -1913,7 +2286,8 @@ static void keyboard_handle_event(const xhci_trb_t *ev)
 
 static void keyboard_fallback_poll(xhci_keyboard_t *k)
 {
-    uint32_t now,len;
+    uint64_t now;
+    uint32_t len;
     uint8_t report[8];
     int ok;
     xhci_trb_t *s_ring;
@@ -1923,9 +2297,9 @@ static void keyboard_fallback_poll(xhci_keyboard_t *k)
 
     if (!k->fallback) return;
     if (k->events) { k->fallback=0; return; }
-    now=xhci_mf_now();
-    if (((now-k->fb_last_mf)&XHCI_MFINDEX_MASK)<80u) return;     /* 10 ms */
-    k->fb_last_mf=now;
+    now=timer_us();
+    if (now-k->fb_last_us<10000ull) return;                     /* 10 ms */
+    k->fb_last_us=now;
     ++k->fb_polls;
 
     len=k->use_layout?k->layout.report_bytes:8u;
@@ -1937,9 +2311,15 @@ static void keyboard_fallback_poll(xhci_keyboard_t *k)
     g_xhci.ep0_ring=k->ep0_ring; g_xhci.ep0_ring_phys=k->ep0_ring_phys;
     g_xhci.ep0_index=k->ep0_index; g_xhci.ep0_cycle=k->ep0_cycle;
     g_xhci.slot_id=k->slot_id;
+    /* A device may answer with fewer bytes than asked (or none). Without this
+       the old contents of the buffer, i.e. descriptor bytes, would be read as
+       held Ctrl/Shift/Alt. */
+    zero_bytes(k->ctl_buf,len);
+    g_xfer_timeout_us=XHCI_POLL_XFER_TIMEOUT_US;
     ok=control_transfer(0xA1u,0x01u,
         (uint16_t)(0x0100u|((k->use_layout&&k->layout.has_id)?k->layout.report_id:0u)),
         k->iface,k->ctl_buf,(uint16_t)len);
+    g_xfer_timeout_us=XHCI_XFER_TIMEOUT_US;
     k->ep0_index=g_xhci.ep0_index; k->ep0_cycle=g_xhci.ep0_cycle;
     g_xhci.ep0_ring=s_ring; g_xhci.ep0_ring_phys=s_phys;
     g_xhci.ep0_index=s_index; g_xhci.ep0_cycle=s_cycle; g_xhci.slot_id=s_slot;
@@ -1953,32 +2333,25 @@ static void keyboard_fallback_poll(xhci_keyboard_t *k)
         if (!hid_layout_to_boot(&k->layout,k->ctl_buf,len,report)) return;
     } else {
         for (unsigned int i=0;i<8u;++i) report[i]=k->ctl_buf[i];
+        if (report[1]) return;              /* reserved byte: not a boot report */
     }
     for (unsigned int i=0;i<8u;++i) {
         if (report[i]!=k->fb_last[i]) {
             for (unsigned int j=0;j<8u;++j) k->fb_last[j]=report[j];
             ++k->fb_reports;
             ++g_xhci.dbg_reports;
-            keyboard_usb_hid_submit_boot_report(report);
+            if (g_raw_dump) {
+                print("(GET_REPORT) ");
+                dump_report(k->ctl_buf,len,keyboard_source(k));
+            }
+            keyboard_emit(k,report);
             break;
         }
     }
 }
 
-void xhci_poll(void)
+static void controller_poll(void)
 {
-    uint32_t alive=0;
-    if (!g_xhci.ready) {
-        if (!g_xhci.controller_running) return;
-        if (g_xhci.rescan_countdown) { --g_xhci.rescan_countdown; return; }
-        g_xhci.rescan_countdown=XHCI_RESCAN_INTERVAL;
-        {
-            uint32_t wait = (g_xhci.hub_connected_ports==0 && g_xhci.hubs_seen==0)
-                                ? 24000u : 1600u;
-            (void)xhci_scan_root_ports(wait);
-        }
-        return;
-    }
     if (g_xhci.dbg_polls!=0xFFFFFFFFu) ++g_xhci.dbg_polls;
     for (;;) {
         xhci_trb_t ev;
@@ -1991,14 +2364,16 @@ void xhci_poll(void)
         if (k->need_recover) {
             k->need_recover=0;
             if (k->errors>8u) {
-                k->used=0; k->pending=0;
-                (void)command_submit(0,0,0,
-                    (XHCI_TRB_DISABLE_SLOT<<XHCI_TRB_TYPE_SHIFT)|((uint32_t)k->slot_id<<24),0);
+                uint8_t port=k->root_port;
+                keyboard_drop(k);
+                port_release(port);
+                g_xhci.port_done[port]=0;
+                ++g_xhci.port_tries[port];
+                g_xhci.port_retry_us[port]=timer_us()+XHCI_PORT_RETRY_US;
                 continue;
             }
             keyboard_endpoint_recover(k);
         }
-        ++alive;
         if (!k->pending) {
             (void)ring_push(k->ring,k->ring_phys,&k->index,&k->cycle,
                 (uint32_t)k->report_phys,(uint32_t)(k->report_phys>>32),k->queue_len,
@@ -2011,16 +2386,35 @@ void xhci_poll(void)
         }
         keyboard_fallback_poll(k);
     }
-    if (!alive) {
-        g_xhci.status="xHCI: all keyboard endpoints failed; rescanning ports";
-        g_xhci.ready=0;
-        g_xhci.keyboard_count=0;
-        g_xhci.rescan_countdown=1u;
+    if (timer_us()>=g_xhci.next_port_scan_us) {
+        xhci_scan_root_ports();
+        controller_update_status();
+        g_xhci.next_port_scan_us=timer_us()+XHCI_PORT_SCAN_US;
     }
 }
 
-int xhci_keyboard_ready(void) { return g_xhci.ready!=0; }
-static char g_status_buf[640];
+void xhci_poll(void)
+{
+    static uint8_t busy;            /* enumeration prints, never re-enter */
+    xhci_state_t *saved=g_cur;
+    if (busy) return;
+    busy=1;
+    for (uint32_t c=0;c<g_controller_count;++c) {
+        g_cur=&g_controllers[c];
+        if (g_xhci.controller_running) controller_poll();
+    }
+    g_cur=saved;
+    busy=0;
+}
+
+int xhci_keyboard_ready(void)
+{
+    for (uint32_t c=0;c<g_controller_count;++c)
+        for (uint32_t i=0;i<g_controllers[c].keyboard_count;++i)
+            if (g_controllers[c].keyboards[i].used&&!g_controllers[c].keyboards[i].is_mouse) return 1;
+    return 0;
+}
+static char g_status_buf[1024];
 static void sb_text(size_t *pos,const char *s)
 {
     while (*s && *pos+1u<sizeof(g_status_buf)) g_status_buf[(*pos)++]=*s++;
@@ -2048,49 +2442,33 @@ static void sb_hex(size_t *pos,uint32_t v)
 const char *xhci_status_string(void)
 {
     size_t pos=0;
-    const char *s=g_xhci.status?g_xhci.status:"xHCI not initialized";
-    if (!g_xhci.controller_running) return s;
+    if (!g_controller_count)
+        return g_controllers[0].status?g_controllers[0].status:"xHCI not initialized";
     g_status_buf[0]=0;
-    sb_text(&pos,s);
-    sb_text(&pos," {kbd=");  sb_uint(&pos,g_xhci.keyboard_count);
-    for (uint32_t i=0;i<g_xhci.keyboard_count;++i) {
-        sb_text(&pos," [slot"); sb_uint(&pos,g_xhci.keyboards[i].slot_id);
-        sb_text(&pos," ep");    sb_uint(&pos,g_xhci.keyboards[i].endpoint_id);
-        sb_text(&pos," ev");    sb_uint(&pos,g_xhci.keyboards[i].events);
-        sb_text(&pos," fb");    sb_uint(&pos,g_xhci.keyboards[i].fb_polls);
-        sb_text(&pos,"/");      sb_uint(&pos,g_xhci.keyboards[i].fb_reports);
-        sb_text(&pos,"/");      sb_uint(&pos,g_xhci.keyboards[i].fb_fail);
-        {
-            /* live view of what the controller thinks of the endpoint:
-               ss = slot state (3 = Configured), es = endpoint state
-               (1 Running, 2 Halted, 3 Stopped, 4 Error), dq = index of the
-               TRB the controller will fetch next, p = root-port PORTSC. */
-            const xhci_keyboard_t *k=&g_xhci.keyboards[i];
-            volatile uint32_t *sc=(volatile uint32_t *)k->dev_ctx;
-            volatile uint32_t *ec=(volatile uint32_t *)(k->dev_ctx+(size_t)k->endpoint_id*g_xhci.context_size);
-            uint64_t dq=(((uint64_t)ec[3]<<32)|ec[2])&~0xFull;
-            sb_text(&pos," ss"); sb_uint(&pos,(sc[3]>>27)&0x1Fu);
-            sb_text(&pos," es"); sb_uint(&pos,ec[0]&7u);
-            sb_text(&pos," dq"); sb_uint(&pos,(uint32_t)((dq-k->ring_phys)/sizeof(xhci_trb_t)));
-            sb_text(&pos," p=");
-            sb_hex(&pos,mmio_read32(g_xhci.op,XHCI_PORTSC_BASE+((uint32_t)k->root_port-1u)*XHCI_PORTSC_STRIDE));
+    for (uint32_t c=0;c<g_controller_count;++c) {
+        const xhci_state_t *x=&g_controllers[c];
+        uint32_t kbds=0,mice=0;
+        for (uint32_t i=0;i<x->keyboard_count;++i) {
+            if (!x->keyboards[i].used) continue;
+            if (x->keyboards[i].is_mouse) ++mice; else ++kbds;
         }
-        sb_text(&pos,"]");
+        if (c) sb_text(&pos,"\n       ");
+        sb_uint(&pos,x->pci_bus); sb_text(&pos,":");
+        sb_uint(&pos,x->pci_slot); sb_text(&pos,".");
+        sb_uint(&pos,x->pci_func); sb_text(&pos," ");
+        sb_text(&pos,x->status?x->status:"?");
+        sb_text(&pos," {ports="); sb_uint(&pos,x->root_connected_ports);
+        sb_text(&pos," kbd=");    sb_uint(&pos,kbds);
+        sb_text(&pos," mouse=");  sb_uint(&pos,mice);
+        sb_text(&pos," cmdcc=");  sb_uint(&pos,x->last_cmd_cc);
+        sb_text(&pos," err=");    sb_uint(&pos,x->dbg_xfer_errors);
+        sb_text(&pos,"}");
     }
-    sb_text(&pos," polls="); sb_uint(&pos,g_xhci.dbg_polls);
-    sb_text(&pos," ev=");    sb_uint(&pos,g_xhci.dbg_xfer_events);
-    sb_text(&pos," err=");   sb_uint(&pos,g_xhci.dbg_xfer_errors);
-    sb_text(&pos," rep=");   sb_uint(&pos,g_xhci.dbg_reports);
-    sb_text(&pos," cc=");    sb_uint(&pos,g_xhci.last_xfer_cc);
-    sb_text(&pos," cmdcc="); sb_uint(&pos,g_xhci.last_cmd_cc);
-    sb_text(&pos," unm="); sb_uint(&pos,g_xhci.dbg_unmatched);
-    if (g_xhci.dbg_unmatched) {
-        sb_text(&pos,"("); sb_uint(&pos,g_xhci.last_unm_slot);
-        sb_text(&pos,":"); sb_uint(&pos,g_xhci.last_unm_ep);
-        sb_text(&pos,":"); sb_uint(&pos,g_xhci.last_unm_cc);
-        sb_text(&pos,")");
-    }
-    sb_text(&pos,"}");
     return g_status_buf;
 }
-int xhci_bios_released(void) { return g_xhci.bios_released; }
+int xhci_bios_released(void)
+{
+    for (uint32_t c=0;c<g_controller_count;++c)
+        if (g_controllers[c].bios_released) return 1;
+    return 0;
+}

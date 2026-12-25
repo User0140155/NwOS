@@ -68,6 +68,8 @@ void keyboard_poll_hw(void);
 int keyboard_key_down(int key);   /* 1 while the key is held */
 int keyboard_take_ctrl_c(void);
 void keyboard_usb_hid_submit_boot_report(const uint8_t report[8]);
+/* Same, but keeps separate key state per USB keyboard. */
+void keyboard_usb_hid_submit_report_from(uint32_t source, const uint8_t report[8]);
 uint8_t keyboard_get_modifiers(void);
 
 int keyboard_ps2_seen(void);
