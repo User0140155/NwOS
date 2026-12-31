@@ -11,7 +11,7 @@
 #define SFX_WIN     6
 #define SFX_LOSE    7
 
-/* Musical notes for game melodies (C major pentatonic, two octaves). */
+/* Musical notes for game melodies (C major pentatonic, low register C3..A4). */
 #define SFX_NOTE_BASE    8
 #define SFX_NOTE_COUNT   10
 

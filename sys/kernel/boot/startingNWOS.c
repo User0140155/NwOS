@@ -21,7 +21,7 @@ static void boot_banner(void)
     print("\n");
     boot_rule();
     set_color(TERM_COLOR_WHITE);
-    print("                        " OS_NAME " " OS_VERSION_STR " x86_64\n");
+    print("                        " OS_PRODUCT " v" OS_VERSION_STR " x86_64\n");
     set_color(TERM_COLOR_LIGHT_GRAY);
     print("                     detailed kernel boot & diagnostics\n");
     set_color(TERM_COLOR_LIGHT_CYAN);

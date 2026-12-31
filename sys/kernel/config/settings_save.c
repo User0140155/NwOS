@@ -1,4 +1,5 @@
 #include "nwos_internal.h"
+#include "term/theme.h"
 
 void settings_save(void)
 {
@@ -78,6 +79,9 @@ void settings_save(void)
     cfg_append(buffer, &pos, sizeof(buffer),
             "setup_complete",
             cfg_setup_complete ? "1" : "0");
+
+    cfg_append(buffer, &pos, sizeof(buffer),
+            "theme", cfg_theme == THEME_FURRY ? "furry" : "default");
 
     if (fs_find(SETTINGS_FILE) == -1)
         fs_create(SETTINGS_FILE);

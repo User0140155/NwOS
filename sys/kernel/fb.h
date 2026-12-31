@@ -55,6 +55,7 @@ void fb_backbuffer_begin(void);
 void fb_backbuffer_end(void);
 void fb_present(void);
 void fb_draw_cursor(int x, int y);
+void fb_cursor_draw_back(int x, int y);
 void fb_hide_cursor(void);
 void fb_set_mouse_visible(int visible);
 void fb_set_program_mouse(int visible);
@@ -64,5 +65,12 @@ void fb_subsurface_present(void);
 void fb_subsurface_end(void);
 unsigned long long fb_get_present_us(void);
 int fb_read_rgb(int x, int y, unsigned int w, unsigned int h, uint8_t* rgb);
+
+void fb_set_white_arrow(int on);
+void fb_virtual_enter(uint32_t* pixels, uint32_t w, uint32_t h);
+void fb_virtual_target(uint32_t* pixels, uint32_t w, uint32_t h);
+void fb_virtual_leave(void);
+void fb_blit_surface(const uint32_t* src, int sw, int sh, int x, int y, int w, int h);
+void fb_present_rect(int x, int y, int w, int h);
 
 #endif

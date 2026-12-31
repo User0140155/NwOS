@@ -1,11 +1,12 @@
 #include "nwos_internal.h"
 #include "audio.h"
 #include "wav.h"
+#include "../desk/desk.h"
 #include "timer.h"
 #include "keyboard.h"
 
-#define AUDIO_FILE_MAX_BYTES (16u * 1024u * 1024u)
-#define VIBE_CHUNK_MS 650u
+#define AUDIO_FILE_MAX_BYTES (48u * 1024u * 1024u)
+#define VIBE_CHUNK_MS 8000u     /* a gap is possible between chunks */
 
 static unsigned char* vibe_file;
 static unsigned int vibe_file_size;
@@ -88,7 +89,7 @@ static int load_audio_file(const char* args, unsigned char** data_out,
     size = directory[index].size;
     if (size < 44u || size > AUDIO_FILE_MAX_BYTES)
     {
-        print_error("WAV file size must be between 44 bytes and 16 MiB.\n");
+        print_error("WAV file size must be between 44 bytes and 48 MiB.\n");
         return 0;
     }
 
@@ -243,10 +244,19 @@ static int vibe_start_segment(void)
     return 1;
 }
 
+static void audio_player_step(void);
+
 void audio_player_service(void)
 {
     if (!vibe_active)
         return;
+    desk_track_pause();
+    audio_player_step();
+    desk_track_resume();
+}
+
+static void audio_player_step(void)
+{
 
     audio_service();
     if (vibe_paused || !vibe_chunk_running || audio_is_playing())
@@ -418,4 +428,73 @@ void cmd_vibelisten(const char* args)
     print_success("Background playback started: ");
     print(leaf);
     print("\nAlt+Esc: pause/resume; Alt+Left/Right: seek 10 seconds.\n");
+}
+
+/* ---------- the Media Player's controls --------------------------------- */
+
+static uint32_t frames_to_ms(uint32_t frames)
+{
+    return vibe_info.rate ? (uint32_t)((uint64_t)frames * 1000u / vibe_info.rate) : 0;
+}
+
+int audio_file_open(const char* path)
+{
+    unsigned char* wav = 0;
+    unsigned int size = 0;
+    char leaf[MAX_FILENAME];
+
+    audio_player_stop();
+    desk_track_pause();     /* playback outlives the window that started it */
+    if (load_audio_file(path, &wav, &size, leaf, sizeof(leaf)))
+    {
+        if (wav_parse(wav, size, &vibe_info) && audio_init())
+        {
+            vibe_file = wav;
+            vibe_file_size = size;
+            vibe_frame = 0;
+            vibe_active = 1;
+            vibe_paused = 0;
+            vibe_chunk_running = 0;
+            if (!vibe_start_segment())
+                vibe_release();
+        }
+        else
+            fs_mem_free(wav, size);
+    }
+    desk_track_resume();
+    return vibe_active ? (int)frames_to_ms(vibe_info.frames) : 0;
+}
+
+/* 0 stopped, 1 playing, 2 paused */
+int audio_file_state(void)
+{
+    if (!vibe_active) return 0;
+    return vibe_paused ? 2 : 1;
+}
+
+void audio_file_toggle(void)
+{
+    desk_track_pause();
+    vibe_toggle_pause();
+    desk_track_resume();
+}
+
+int audio_file_position(void)
+{
+    return vibe_active ? (int)frames_to_ms(vibe_current_frame()) : 0;
+}
+
+void audio_file_seek(int ms)
+{
+    if (!vibe_active) return;
+    if (ms < 0) ms = 0;
+    uint64_t target = (uint64_t)ms * vibe_info.rate / 1000u;
+    if (target >= vibe_info.frames)
+        target = vibe_info.frames ? vibe_info.frames - 1 : 0;
+    desk_track_pause();
+    if (vibe_chunk_running) audio_stop();
+    vibe_chunk_running = 0;
+    vibe_frame = (uint32_t)target;
+    if (!vibe_paused && !vibe_start_segment()) vibe_release();
+    desk_track_resume();
 }

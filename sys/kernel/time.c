@@ -1,3 +1,4 @@
+#include "desk/desk.h"
 #include "../../drivers/keyboard.h"
 #include "../../drivers/mouse.h"
 #include "../../drivers/disk.h"
@@ -47,6 +48,7 @@
 void sleep(unsigned int ms)
 {
     if (ms == 0) return;
+    if (desk_in_task()) { desk_sleep(ms); return; }
 
     unsigned long long idle_start = timer_us();
     unsigned long long start = timer_ms();

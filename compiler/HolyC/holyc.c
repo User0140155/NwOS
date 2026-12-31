@@ -551,13 +551,6 @@ static int hc_add_func(HCCompiler* c, const char* name, unsigned char ret)
     f->emit_idx = -1;
     return c->func_count++;
 }
-
-/* The NWO VM numbers functions in the order their OP_FUNC_BEGIN appear in the
-   bytecode.  The compiler's own table is numbered in order of first *mention*
-   (a call can come before the definition), so the two numberings differ as
-   soon as anything is called before it is defined.  Calls therefore record
-   where their operand lives and get remapped to the definition order once
-   all functions are known (hc_resolve_calls). */
 static void hc_emit_call(HCCompiler* c, int fi, unsigned int argc)
 {
     hc_emit_byte(c, OP_CALL);
@@ -672,15 +665,13 @@ static void hc_alias(char* name)
         if (strcmp(name, map[i][0])==0) { strncpy(name, map[i][1], HC_MAX_NAME-1); name[HC_MAX_NAME-1]='\0'; return; }
 }
 
-/* Extra value-returning builtins built from existing VM opcodes.  Arguments
-   are already on the stack.  Returns 1 if handled (a value was pushed). */
 static void hc_emit_window_loop(HCCompiler* c);
 static void hc_parse_button(HCCompiler* c);
 static void hc_parse_expression(HCCompiler* c);
 
 static int hc_emit_extra_builtin(HCCompiler* c, const char* name, int argc)
 {
-    if (hc_find_func(c,name) >= 0) return 0;   /* user function wins */
+    if (hc_find_func(c,name) >= 0) return 0;
     {
         static const struct { const char* name; unsigned char argc, sub; } g3d[] = {
             {"MeshBegin",0,G3D_MESH_BEGIN}, {"MeshEnd",0,G3D_MESH_END},
@@ -689,14 +680,21 @@ static int hc_emit_extra_builtin(HCCompiler* c, const char* name, int argc)
             {"Show3D",0,G3D_SHOW},           {"CloseWindow",0,G3D_CLOSE},
             {"KeyDown",1,G3D_KEYDOWN},       {"Rotate3D",3,G3D_ROTATE},
             {"Forward3D",1,G3D_FORWARD},     {"MouseCursor",1,G3D_MOUSE},       {"GrWidth",0,G3D_WIDTH},
-            {"GrHeight",0,G3D_HEIGHT},
+            {"GrHeight",0,G3D_HEIGHT},       {"Fov3D",1,G3D_FOV},
             {"ArgCount",0,G3D_ARGC},         {"ArgStr",1,G3D_ARGSTR},
             {"FOpen",1,G3D_FOPEN},           {"FByte",1,G3D_FBYTE},
             {"Snd",1,G3D_SOUND},             {"TimeMs",0,G3D_TIME_MS},
+            {"NeLoad",1,G3D_NE_LOAD},        {"NeDraw",6,G3D_NE_DRAW},
+            {"NeFree",1,G3D_NE_FREE},
+            {"AudioOpen",1,G3D_AU_OPEN},    {"AudioCtl",2,G3D_AU_CTL},
+            {"DirOpen",1,G3D_DIR_OPEN},     {"DirPath",1,G3D_DIR_NAME},
+            {"DirName",1,G3D_DIR_SHORT},    {"DirIndex",0,G3D_DIR_INDEX},
+            {"ImageView",9,G3D_IMG_VIEW},   {"OpenWith",2,G3D_OPEN_WITH},
+            {"MouseWheel",0,G3D_WHEEL},
         };
         for (unsigned i=0;i<sizeof(g3d)/sizeof(g3d[0]);i++) {
             if (strcmp(name,g3d[i].name)!=0) continue;
-            if (g3d[i].sub==G3D_CAMERA && argc==3) {    /* position only */
+            if (g3d[i].sub==G3D_CAMERA && argc==3) {
                 hc_emit_byte(c, OP_GFX3D);
                 hc_emit_byte(c, G3D_CAMERA_AT);
                 hc_emit_int(c, 0);
@@ -706,7 +704,7 @@ static int hc_emit_extra_builtin(HCCompiler* c, const char* name, int argc)
             hc_emit_byte(c, OP_GFX3D);
             hc_emit_byte(c, g3d[i].sub);
             if (g3d[i].sub < G3D_KEYDOWN)
-                hc_emit_int(c, 0);      /* every builtin leaves a value */
+                hc_emit_int(c, 0);
             return 1;
         }
     }
@@ -728,16 +726,22 @@ static int hc_emit_extra_builtin(HCCompiler* c, const char* name, int argc)
         if (strcmp(name,"TextColor")==0)    { hc_emit_byte(c, OP_COLOR); hc_emit_int(c,0); return 1; }
         if (strcmp(name,"Sqr")==0)          { /* x*x without a dup opcode: not available */ return 0; }
     }
+    if (argc==2) {
+        if (strcmp(name,"GrCursor")==0)     { hc_emit_byte(c, 0xFD); return 1; }
+        if (strcmp(name,"StrEnds")==0)      { hc_emit_byte(c, 0xFE); return 1; }
+    }
+    if (argc==4) {
+        if (strcmp(name,"GrInput")==0)      { hc_emit_byte(c, 0xFC); return 1; }
+    }
     if (argc==5) {
-        /* the opcode itself leaves the result (1 = saved) */
         if (strcmp(name,"GrSavePNG")==0)    { hc_emit_byte(c, 0xF9); return 1; }
         if (strcmp(name,"GrSaveJPG")==0)    { hc_emit_byte(c, 0xFA); return 1; }
+        if (strcmp(name,"GrImage")==0)      { hc_emit_byte(c, 0xE0); return 1; }
+        if (strcmp(name,"GrLoadImage")==0)  { hc_emit_byte(c, 0xFB); return 1; }
     }
     return 0;
 }
 
-/* Print("fmt %d %s %c %%\n", args...) - TempleOS style, compile-time format.
-   The current token must be the format string literal. */
 static void hc_parse_print_format(HCCompiler* c)
 {
     char str[HC_MAX_STR]; char buf[HC_MAX_STR]; int bi=0;
@@ -772,7 +776,6 @@ static void hc_parse_print_format(HCCompiler* c)
     while (hc_accept(c, HC_TOK_COMMA)) { hc_parse_expression(c); hc_emit_byte(c, OP_POP); }
 }
 
-/* Global arrays ("I64 a[10];" outside any function) live in the VM array pool. */
 static int hc_find_array(HCCompiler* c, const char* name)
 {
     int slot = hc_find_sym(c, name, 0);
@@ -780,8 +783,6 @@ static int hc_find_array(HCCompiler* c, const char* name)
     return slot;
 }
 
-/* name[i] = v;  name[i] += v;  name[i] -= v;  name[i]++;  name[i]--;
-   The "[" is the current token. */
 static void hc_parse_array_statement(HCCompiler* c, int slot)
 {
     hc_advance(c);

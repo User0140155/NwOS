@@ -1,4 +1,5 @@
 #include "pmm.h"
+#include "../desk/desk.h"
 
 #define PMM_PAGE_SHIFT       12u
 #define PMM_PAGE_SIZE        (1ull << PMM_PAGE_SHIFT)
@@ -29,6 +30,34 @@ static void pmm_fill_bytes(uint8_t *dst, uint64_t bytes, uint8_t value)
                      : "+D"(dst), "+c"(bytes)
                      : "a"((unsigned int)value)
                      : "memory");
+}
+
+static void pmm_zero_memory(void *ptr, size_t bytes)
+{
+    uint64_t *p = (uint64_t *)ptr;
+    size_t words = bytes / sizeof(uint64_t);
+    size_t i = 0;
+
+    while (i + 8u <= words) {
+        p[i + 0u] = 0;
+        p[i + 1u] = 0;
+        p[i + 2u] = 0;
+        p[i + 3u] = 0;
+        p[i + 4u] = 0;
+        p[i + 5u] = 0;
+        p[i + 6u] = 0;
+        p[i + 7u] = 0;
+        i += 8u;
+    }
+    for (; i < words; ++i)
+        p[i] = 0;
+
+    if (bytes & 7u) {
+        uint8_t *tail = (uint8_t *)(p + words);
+        size_t rem = bytes & 7u;
+        while (rem--)
+            *tail++ = 0;
+    }
 }
 
 extern uint32_t multiboot_info_ptr;
@@ -416,6 +445,7 @@ uintptr_t pmm_alloc_contiguous_pages(size_t page_count,
     if (pmm_search_hint >= limit_pages)
         pmm_search_hint = PMM_MIN_ALLOC_ADDR >> PMM_PAGE_SHIFT;
 
+    desk_track_alloc((uintptr_t)(found << PMM_PAGE_SHIFT), page_count);
     return (uintptr_t)(found << PMM_PAGE_SHIFT);
 }
 
@@ -447,9 +477,7 @@ static void *pmm_alloc_dma_below(size_t size_bytes, size_t align_bytes,
     if (address == 0)
         return 0;
 
-    /* The bootstrap identity-maps all addresses below PMM_PHYS_LIMIT. */
-    for (uint64_t i = 0; i < pages * PMM_PAGE_SIZE; ++i)
-        ((volatile uint8_t *)address)[i] = 0;
+    pmm_zero_memory((void *)address, (size_t)(pages * PMM_PAGE_SIZE));
 
     if (phys_out)
         *phys_out = (uint64_t)address;
@@ -485,6 +513,7 @@ void pmm_free_pages(uintptr_t address, size_t page_count)
     if (page_count > PMM_PAGE_COUNT - first_page)
         return;
 
+    desk_track_free(address);
     for (uint64_t i = 0; i < page_count; ++i) {
         uint64_t page = first_page + i;
         if (page < (PMM_MIN_ALLOC_ADDR >> PMM_PAGE_SHIFT))

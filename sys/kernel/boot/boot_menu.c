@@ -1,11 +1,23 @@
 #include "nwos_internal.h"
+#include "../desk/desk.h"
+#include "../fb.h"
 
 void run_gui(void) {
     int saved_dir = current_dir;
 
+    if (desk_active())
+        return;
+    if (!desk_start())
+    {
+        print_error("Not enough memory for the graphical shell.\n");
+        return;
+    }
+    fb_set_white_arrow(1);
     current_dir = 0;
     fs_cd("bin");
     nwo_run("gui.nwo");
+    desk_stop();
+    fb_set_white_arrow(0);
     current_dir = saved_dir;
     clear();
 }
@@ -16,23 +28,25 @@ int boot_menu(int has_installed)
         "Boot installed " OS_NAME,
         "Live mode (runs in RAM, disks are not modified)",
         "Installer (use unallocated MBR space; existing partitions preserved)",
-        "Install from scratch (manual setup, no preconfigured configs)"
+        "Install from scratch (manual setup, no preconfigured configs)",
+        "Recovery (restore a backup or repair the system)"
     };
     static const char* items_new[] = {
         "Live mode (runs in RAM, disks are not modified)",
         "Installer (use unallocated MBR space; existing partitions preserved)",
-        "Install from scratch (manual setup, no preconfigured configs)"
+        "Install from scratch (manual setup, no preconfigured configs)",
+        "Recovery (restore a backup or repair the system)"
     };
     static const int acts_inst[] = {
-        BOOT_ACTION_SYSTEM, BOOT_ACTION_LIVE, BOOT_ACTION_SETUP, BOOT_ACTION_SCRATCH
+        BOOT_ACTION_SYSTEM, BOOT_ACTION_LIVE, BOOT_ACTION_SETUP, BOOT_ACTION_SCRATCH, BOOT_ACTION_RECOVERY
     };
     static const int acts_new[] = {
-        BOOT_ACTION_LIVE, BOOT_ACTION_SETUP, BOOT_ACTION_SCRATCH
+        BOOT_ACTION_LIVE, BOOT_ACTION_SETUP, BOOT_ACTION_SCRATCH, BOOT_ACTION_RECOVERY
     };
 
     const char** items = has_installed ? items_inst : items_new;
     const int*   acts  = has_installed ? acts_inst  : acts_new;
-    int count = has_installed ? 4 : 3;
+    int count = has_installed ? 5 : 4;
     int sel   = 0;
 
     int w = 600;
@@ -45,7 +59,7 @@ int boot_menu(int has_installed)
     while (1) {
         fb_clear(COLOR_BLUE);
 
-        gui_draw_window(x, y, w, h, OS_NAME " " OS_VERSION_STR " Boot Menu");
+        gui_draw_window(x, y, w, h, OS_PRODUCT " v" OS_VERSION_STR " Boot Menu");
 
         if (!has_installed) {
             gui_draw_text(x + 202, y + 580,

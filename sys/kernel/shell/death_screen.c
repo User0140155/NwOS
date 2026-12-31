@@ -33,10 +33,36 @@ void death_screen(void) {
     current_dir = 0;
     fs_removed_count = 0;
 
+    /* A disk without /sys is only data: empty it, but leave no death mark. */
+    int was_system = 0;
+
     for (int i = 1; i < fs_dir_cap; i++) {
-        if (directory[i].used)
-            fs_entry_release(i);
+        if (directory[i].used && directory[i].parent == 0 &&
+            strcmp(directory[i].name, "sys") == 0)
+            was_system = 1;
     }
+
+    int removed = 0;
+
+    for (int i = 1; i < fs_dir_cap; i++) {
+        if (!directory[i].used)
+            continue;
+        print("removed ");
+        print(directory[i].type == FS_TYPE_DIR ? "directory '" : "'");
+        print(directory[i].name);
+        print("'\n");
+        fs_entry_release(i);
+        removed++;
+    }
+
+    print_int(removed);
+    print(" entries deleted.\n");
+
+    if (!was_system) {
+        fs_save_directory();
+        return;
+    }
+    sleep(1500);
 
     const char* msg = "Root filesystem destroyed.";
 
@@ -94,7 +120,7 @@ void cmd_more_help(void)
 void cmd_about(void)
 {
     set_color(TERM_COLOR_WHITE);
-    print("====" OS_NAME " " OS_VERSION_STR "====\n");
+    print("====" OS_PRODUCT " v" OS_VERSION_STR "====\n");
     print("Name: " OS_NAME "\n");
     print("Version: v" OS_VERSION_STR "\n");
     print("Arch: x86-64\n");

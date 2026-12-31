@@ -1,3 +1,4 @@
+#include "../../../drivers/mouse.h"
 #include "nwos_internal.h"
 #include "../Apps/godkeys/godkeys.h"
 
@@ -26,6 +27,7 @@ void history_add_command(const char* cmd)
 }
 
 extern int gui_term_capture;
+void nwo_vm_request_cancel(void);
 extern int gui_term_interactive;
 
 typedef struct
@@ -319,6 +321,24 @@ static void input_delete_at(char* buffer, int* length, int* cursor)
     buffer[*length] = '\0';
 }
 
+/* Wait for a key; meanwhile the mouse wheel scrolls through the history. */
+int read_line_key(void)
+{
+    int key;
+
+    while ((key = keyboard_pollkey()) == KEY_NONE)
+    {
+        if (keyboard_take_ctrl_c()) return 3;
+
+        int wheel = mouse_take_wheel() * 3;
+        for (; wheel > 0; wheel--) scroll_view_up();
+        for (; wheel < 0; wheel++) scroll_view_down();
+        __asm__ volatile ("pause");
+    }
+    if (key == 3) (void)keyboard_take_ctrl_c();
+    return key;
+}
+
 static void read_line_edit(char* buffer, int max)
 {
     if (gui_term_capture)
@@ -394,7 +414,7 @@ static void read_line_edit(char* buffer, int max)
 
     while (1)
     {
-        int key = keyboard_getkey();
+        int key = read_line_key();
 
         int god = godkeys_kind(key, keyboard_get_last_event_modifiers());
 
@@ -452,6 +472,20 @@ static void read_line_edit(char* buffer, int max)
             {
                 history_add_command(buffer);
             }
+            return;
+        }
+
+        if (key == 3)
+        {
+            /* Ctrl+C drops the line, and stops the program that asked for it */
+            cursor = length;
+            input_redraw(&view, buffer, length, cursor);
+            putchar_os('^');
+            putchar_os('C');
+            putchar_os('\n');
+            if (max > 0)
+                buffer[0] = '\0';
+            nwo_vm_request_cancel();
             return;
         }
 

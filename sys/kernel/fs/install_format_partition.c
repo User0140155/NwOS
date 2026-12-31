@@ -66,28 +66,30 @@ static void fs_ram_init_common(void)
         rootfs_size = 0;
     }
 
-    /* Allocate most of the free RAM for writable filesystem space, leaving
-     * room for the directory table and kernel allocations.  When the rootfs
-     * GRUB module is present its pages are appended to the RAM disk below,
-     * so the archive is copied once instead of being stored twice. */
-    target = (free_bytes * 75ull) / 100ull;
+#define FS_RAM_LIVE_WORKSPACE_BYTES (64ull * 1024ull * 1024ull)
+#define FS_RAM_LIVE_MAX_BYTES       (128ull * 1024ull * 1024ull)
 
+    target = FS_RAM_LIVE_WORKSPACE_BYTES;
     if (rootfs_size != 0)
     {
-        unsigned long long needed = (unsigned long long)rootfs_size + 16ull * 1024ull * 1024ull;
+        unsigned long long needed = (unsigned long long)rootfs_size +
+                                    FS_RAM_LIVE_WORKSPACE_BYTES;
         if (target < needed)
             target = needed;
     }
 
-    if (free_bytes > 8ull * 1024ull * 1024ull &&
-        target > free_bytes - 8ull * 1024ull * 1024ull)
-        target = free_bytes - 8ull * 1024ull * 1024ull;
-
     if (target < (unsigned long long)FS_RAM_LBAS * 512ull)
         target = (unsigned long long)FS_RAM_LBAS * 512ull;
 
+    if (target > FS_RAM_LIVE_MAX_BYTES)
+        target = FS_RAM_LIVE_MAX_BYTES;
+
     if (target > (unsigned long long)FS_RAM_MAX_CHUNKS * FS_RAM_CHUNK_BYTES)
         target = (unsigned long long)FS_RAM_MAX_CHUNKS * FS_RAM_CHUNK_BYTES;
+
+    if (free_bytes > 8ull * 1024ull * 1024ull &&
+        target > free_bytes - 8ull * 1024ull * 1024ull)
+        target = free_bytes - 8ull * 1024ull * 1024ull;
 
     while (allocated + FS_RAM_CHUNK_BYTES <= target &&
            fs_ram_chunk_count < FS_RAM_MAX_CHUNKS)
@@ -106,10 +108,6 @@ static void fs_ram_init_common(void)
         allocated += FS_RAM_CHUNK_BYTES;
     }
 
-    /* Borrow the boot module's physical pages as the tail of the RAM disk.
-     * The rootfs installer reads from this region and writes file data into
-     * the lower (freshly allocated) region, so the source is not overwritten
-     * before it is consumed. */
     rootfs_windows = (rootfs_size + FS_RAM_CHUNK_BYTES - 1u) / FS_RAM_CHUNK_BYTES + 1u;
     if (rootfs_ptr != 0 && rootfs_size != 0 &&
         fs_ram_chunk_count + rootfs_windows <= FS_RAM_MAX_CHUNKS)
@@ -144,7 +142,7 @@ void fs_scratch_init(void)
     /* scratch mode: no preconfigured accounts/configs */
     cfg_strcpy(cfg_user, "user", sizeof(cfg_user));
     cfg_strcpy(cfg_hostname, "nwos", sizeof(cfg_hostname));
-    cfg_strcpy(cfg_os, OS_NAME, sizeof(cfg_os));
+    cfg_strcpy(cfg_os, OS_PRODUCT, sizeof(cfg_os));
     cfg_strcpy(cfg_lang, "en", sizeof(cfg_lang));
     cfg_strcpy(cfg_prompt_tpl, "usr@nwos~$", sizeof(cfg_prompt_tpl));
     cfg_root_salt[0] = '\0';

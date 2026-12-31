@@ -6,11 +6,12 @@
  */
 #include <stdint.h>
 #include "gfx3d.h"
+#include "engine/nw3d.h"
 
 #define G3D_W        640
 #define G3D_H        360
 #define G3D_MAX_TRI  8192
-#define G3D_FOCAL    330.0f     /* about 88 degrees horizontal */
+/* Horizontal field of view is adjustable from 60 to 120 degrees. */
 #define G3D_NEAR     4.0f
 #define G3D_SPECKLE  0x1000000u
 #define G3D_FLAT     0x2000000u /* keep the colour as given, no sun shading */
@@ -28,6 +29,7 @@ static int      g3d_recording;
 
 static V3 cam_pos;
 static V3 cam_r = { 0, -1, 0 }, cam_u = { 0, 0, 1 }, cam_f = { 1, 0, 0 };
+static float g3d_focal = 330.0f;
 
 static float g3d_sin(int deg)
 {
@@ -43,6 +45,20 @@ static float g3d_sin(int deg)
 }
 
 static float g3d_cos(int deg) { return g3d_sin(deg % 360 + 90); }
+
+void g3d_set_fov(int degrees)
+{
+    float half_sin, half_cos;
+
+    if (degrees < 60) degrees = 60;
+    if (degrees > 120) degrees = 120;
+
+    half_sin = g3d_sin(degrees / 2);
+    half_cos = g3d_cos(degrees / 2);
+    if (half_sin < 0.01f)
+        half_sin = 0.01f;
+    g3d_focal = (G3D_W * 0.5f) * half_cos / half_sin;
+}
 
 static float g3d_inv_sqrt(float v)
 {
@@ -156,8 +172,8 @@ static V3 g3d_project(V3 p)
 {
     V3 o;
     float iz = 1.0f / p.z;
-    o.x = G3D_W * 0.5f + p.x * G3D_FOCAL * iz;
-    o.y = G3D_H * 0.5f - p.y * G3D_FOCAL * iz;
+    o.x = G3D_W * 0.5f + p.x * g3d_focal * iz;
+    o.y = G3D_H * 0.5f - p.y * g3d_focal * iz;
     o.z = iz;
     return o;
 }
@@ -191,6 +207,45 @@ static void g3d_draw_world(const V3* world, uint32_t color)
     for (i = 0; i < n; i++) clip[i] = g3d_project(clip[i]);
     g3d_raster(clip[0], clip[1], clip[2], color);
     if (n == 4) g3d_raster(clip[0], clip[2], clip[3], color);
+}
+
+void g3d_textured_tri(float corners[3][5], const uint32_t* tex, int light)
+{
+    NwTarget target = { g3d_color, g3d_depth, 0, G3D_W, G3D_H };
+    V3 v[3], clip[4];
+    float u[3], t[3], cu[4], ct[4];
+    NwScreenVertex s[4];
+    int i, n = 0;
+
+    for (i = 0; i < 3; i++) {
+        V3 p = { corners[i][0], corners[i][1], corners[i][2] };
+        v[i] = g3d_to_camera(p);
+        u[i] = corners[i][3];
+        t[i] = corners[i][4];
+    }
+    for (i = 0; i < 3; i++) {          /* near plane, texture coords follow */
+        int j = (i + 1) % 3;
+        V3 a = v[i], b = v[j];
+        int ain = a.z >= G3D_NEAR, bin = b.z >= G3D_NEAR;
+        if (ain) { clip[n] = a; cu[n] = u[i]; ct[n] = t[i]; n++; }
+        if (ain != bin) {
+            float k = (G3D_NEAR - a.z) / (b.z - a.z);
+            clip[n].x = a.x + (b.x - a.x) * k;
+            clip[n].y = a.y + (b.y - a.y) * k;
+            clip[n].z = G3D_NEAR;
+            cu[n] = u[i] + (u[j] - u[i]) * k;
+            ct[n] = t[i] + (t[j] - t[i]) * k;
+            n++;
+        }
+    }
+    if (n < 3) return;
+    for (i = 0; i < n; i++) {
+        V3 p = g3d_project(clip[i]);
+        s[i].x = p.x; s[i].y = p.y; s[i].iz = p.z;
+        s[i].u = cu[i]; s[i].v = ct[i];
+    }
+    nw_raster(&target, &s[0], &s[1], &s[2], tex, light, 0);
+    if (n == 4) nw_raster(&target, &s[0], &s[2], &s[3], tex, light, 0);
 }
 
 void g3d_mesh_begin(void) { g3d_mesh_count = 0; g3d_recording = 1; }

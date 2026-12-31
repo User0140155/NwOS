@@ -177,6 +177,17 @@ static unsigned int cluster_lba(unsigned int c)
     return fs_sb.data_lba + (c - 1) * fs_sb.csec;
 }
 
+/* Used by the sequential streams of the .sysback code. */
+void fs_fat_link(unsigned int cluster, unsigned int next)
+{
+    fat_set(cluster, next);
+}
+
+unsigned int fs_cluster_lba(unsigned int cluster)
+{
+    return cluster_lba(cluster);
+}
+
 int fs_chain_read(unsigned int first, unsigned int offset,
                   unsigned char* out, unsigned int length)
 {

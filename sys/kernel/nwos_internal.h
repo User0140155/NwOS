@@ -79,7 +79,8 @@ int nwf_disk_letter(int idx);
 typedef unsigned short uint16_t;
 
 #define WIDTH 80
-#define HEIGHT 60
+extern int term_rows;           /* 60 on the console, 30 in a window */
+#define HEIGHT term_rows
 
 enum {
     TERM_COLOR_BLACK = 0x00,
@@ -204,6 +205,7 @@ typedef struct {
 #define BOOT_ACTION_LIVE   1
 #define BOOT_ACTION_SETUP  2
 #define BOOT_ACTION_SCRATCH 3
+#define BOOT_ACTION_RECOVERY 4
 
 typedef struct
 {
@@ -257,6 +259,8 @@ unsigned int nwf_disk_files(void);
 void read_line(char* buffer, int max);
 void gui_term_flush(void);
 void terminal_flush_output(void);
+void terminal_output_begin(void);
+void terminal_output_end(void);
 void sleep(unsigned int ms);
 unsigned int rand_simple(void);
 const char* fs_current_path(void);
@@ -761,6 +765,7 @@ void cmd_disks(void);
 void cmd_listen(const char* args);
 void cmd_vibelisten(const char* args);
 void cmd_audio(void);
+void cmd_soundvolume(const char* args);
 int resolve_drive_arg(const char* args);
 void cmd_drive(const char* args);
 void cmd_drive_status(void);

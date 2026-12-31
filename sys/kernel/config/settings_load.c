@@ -1,4 +1,5 @@
 #include "nwos_internal.h"
+#include "term/theme.h"
 
 void settings_load(void)
 {
@@ -33,6 +34,8 @@ void settings_load(void)
 
         if (cfg_find_key(buffer, "OS", value, sizeof(value)))
             cfg_strcpy(cfg_os, value, sizeof(cfg_os));
+        if (strcmp(cfg_os, OS_NAME) == 0)       /* written by an older version */
+            cfg_strcpy(cfg_os, OS_PRODUCT, sizeof(cfg_os));
 
         if (cfg_find_key(buffer, "hostname", value, sizeof(value)))
             cfg_strcpy(cfg_hostname, value, sizeof(cfg_hostname));
@@ -48,6 +51,9 @@ void settings_load(void)
 
         if (cfg_find_key(buffer, "disk_history", value, sizeof(value)))
                     cfg_disk_history = (strcmp(value, "1") == 0 || strcmp(value, "true") == 0);
+
+        if (cfg_find_key(buffer, "theme", value, sizeof(value)))
+            cfg_theme = (strcmp(value, "furry") == 0) ? THEME_FURRY : THEME_DEFAULT;
 
         if (cfg_find_key(buffer, "setup_complete", value, sizeof(value)))
             cfg_setup_complete = (strcmp(value, "1") == 0);

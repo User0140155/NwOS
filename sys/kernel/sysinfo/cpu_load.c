@@ -20,7 +20,7 @@ int nwf_cpu_load(void)
     unsigned long long idle  = idle_us_accum;
     unsigned long long dt;
     unsigned long long di;
-    int load;
+    static int load;
 
     if (prev_total == 0)
     {
@@ -28,6 +28,9 @@ int nwf_cpu_load(void)
         prev_idle  = idle;
         return 0;
     }
+
+    /* several callers share one sample: a very short interval says nothing */
+    if (total - prev_total < 500000ull) return load;
 
     dt = total - prev_total;
     di = idle - prev_idle;
@@ -61,6 +64,9 @@ int nwf_gpu_load(void)
         prev_gpu   = gpu;
         return 0;
     }
+
+    /* several callers share one sample: a very short interval says nothing */
+    if (total - prev_total < 500000ull) return load;
 
     dt = total - prev_total;
     dg = gpu - prev_gpu;

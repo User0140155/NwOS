@@ -11,6 +11,7 @@
 *.fd
 *.bak
 *.zip
+*.Identifier
 # other
 .vscode/
 .idea/

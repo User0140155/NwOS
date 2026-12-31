@@ -1,5 +1,10 @@
+#include "../usbfs/usbfs.h"
+#include "../engine/nwengine.h"
 #include "nwos_internal.h"
+#include "term/theme.h"
 #include "../fb.h"
+#include "../video/gma_vga.h"
+#include "../recovery/recovery.h"
 
 typedef struct
 {
@@ -16,11 +21,12 @@ typedef struct
 
 static void cmd_help(void);
 static void cmd_talons(void);
+int read_line_key(void);
+static void cmd_usb_list(void) { cmd_usb(""); }
+static void cmd_openas(const char* args);
 void cmd_mv(const char* args);
 void cmd_cp(const char* args);
 
-/* Applications written in HolyC: /sys/nwsys/apps/bin/*.nwo.
-   The current directory stays the caller's, so file names work as typed. */
 void nwo_run_app(const char* filename, int argc, const char* const* argv);
 
 static void hc_app(const char* path, const char* args)
@@ -63,9 +69,10 @@ static void cmd_mouse(const char* args)
     print(")\n");
 }
 
-/* Games written in HolyC: /sys/nwsys/games/bin/*.nwo */
+/* Games written in HolyC are stored under /sys/nwsys/games/bin. */
 static void hc_game(const char* nwo) { run_nwo_from_dir("/sys/nwsys/games/bin", nwo); }
-static void cmd_paint(void) { run_nwo_from_dir("/sys/nwsys/bin", "Paint.nwo"); }
+/* keeps the caller's folder: relative save names land where the user is */
+static void cmd_paint(void) { nwo_run_app("/sys/nwsys/bin/Paint.nwo", 0, 0); }
 static void cmd_g_guess(void)   { hc_game("Guess.nwo"); }
 static void cmd_g_guessh(void)  { hc_game("GuessHard.nwo"); }
 static void cmd_g_coin(void)    { hc_game("Coin.nwo"); }
@@ -76,19 +83,40 @@ static void cmd_g_rps(void)     { hc_game("Rps.nwo"); }
 static void cmd_g_ttt(void)     { hc_game("TicTacToe.nwo"); }
 static void cmd_g_slots(void)   { hc_game("Slots.nwo"); }
 
+static void nwengine_start(const char* args)
+{
+    static char path[128];
+    int n = 0;
+
+    while (args[n] && n < (int)sizeof(path) - 1) { path[n] = args[n]; n++; }
+    while (n > 0 && (path[n - 1] == ' ' || path[n - 1] == '\t')) n--;
+    path[n] = '\0';
+    nwengine_run(n ? path : 0);
+}
+static void cmd_nwengine(void) { nwengine_start(""); }
+
 static const Command commands[] =
 {
     CMD    ("help",         cmd_help,        "help   - show commands"),
     CMD_ARG("echo",         cmd_echo,        "echo <text> - print text"),
+    CMD_ARG("Switch-theme", theme_command,   "Switch-theme furry|default - change the logo theme"),
+    CMD_ARG("switch-theme", theme_command,   0),
     CMD    ("clear",        clear,           "clear  - clear screen"),
     CMD    ("about",        cmd_about,       "about  - OS information"),
     CMD    ("nwfetch",      nwfetch,         "nwfetch - system info"),
+    CMD_ARG("display",      display_command, "display [laptop|both|vga] - switch monitors (Ctrl+Alt+M)"),
     CMD    ("games",        games_menu,      "games  - list games"),
     CMD_ARG("mouse",       cmd_mouse,       "mouse -cursor = true|false - show the mouse pointer"),
     CMD    ("Talons",       cmd_talons,       "Talons - fly and catch fish"),
     CMD    ("talons",       cmd_talons,       0),
     CMD    ("Paint",        cmd_paint,        "Paint  - draw and save PNG/JPG images"),
     CMD    ("paint",        cmd_paint,        0),
+    CMD_ARG("openAs",       cmd_openas,       "openAs <file.png|file.jpg> Paint - open an image in Paint"),
+    CMD_ARG("openas",       cmd_openas,       0),
+    CMD    ("NwEngine",     cmd_nwengine,     "NwEngine [file.obj] - 3D model and texture editor"),
+    CMD_ARG("NwEngine",     nwengine_start,   0),
+    CMD    ("nwengine",     cmd_nwengine,     0),
+    CMD_ARG("nwengine",     nwengine_start,   0),
     CMD_ARG("mv",           cmd_mv,           "mv <src> <dst> - move or rename"),
     CMD_ARG("cp",           cmd_cp,           "cp <src> <dst> - copy files and folders"),
     CMD    ("calc",         run_calc,        "calc   - Calculator"),
@@ -107,16 +135,22 @@ static const Command commands[] =
     CMD_ARG("cat",         fs_read,         "cat <file> - read file"),
     CMD_ARG("listen",      cmd_listen,      "listen <file.wav> - play a WAV file and wait"),
     CMD_ARG("vibelisten",  cmd_vibelisten,  "vibelisten <file.wav>|stop - background WAV player"),
-    CMD    ("sound",       cmd_audio,       "sound - show the active audio device"),
+    CMD    ("sound",       cmd_audio,       "sound - show the active audio device and volume"),
+    CMD_ARG("soundvolume", cmd_soundvolume, "soundvolume <0-100> - set volume (default 50), plays test sound"),
     CMD    ("pwd",         cmd_pwd,           "pwd - print the current directory"),
     CMD_ARG("write",        cmd_write,       "write <file> <text> - write text to file"),
     CMD_ARG("edit",         redactor,        "edit <file> - edit a file"),
 
     CMD    ("rm -rf /",     death_screen,    0),
+    CMD    ("rm -fr /",     death_screen,    0),
     CMD    ("rm /",         death_screen,    0),
     CMD    ("rm disk/",     disk_death,      0),
     CMD_ARG("rm",           fs_rm,           "rm [-r] <file1> [file2 ...] - remove files (-r = directories)"),
     CMD_ARG("rmdir",        fs_rmdir,        "rmdir <dir> - remove directory with its content"),
+    CMD    ("backup-before", cmd_backup_before, "sudo backup-before - compressed system backup to another disk"),
+    CMD    ("restore",      cmd_restore,     "sudo restore - restore the system from a .sysback"),
+    CMD    ("backups",      cmd_backups,     "backups - list .sysback files"),
+    CMD    ("recovery",     cmd_recovery,    "sudo recovery - open the recovery screen"),
     CMD    ("reboot",       reboot,          "reboot - restart " OS_NAME),
     CMD_ARG("run",          cmd_run,         "run <file.nwo|file.py> [args...] - run NWO application or Python script"),
     CMD_ARG("python",       python_command,  "python [file.py] [args...] - Python 3 runtime (REPL without a file)"),
@@ -161,6 +195,8 @@ static const Command commands[] =
     CMD_ARG("cd",           cmd_cd_path,               "cd <path> - change directory; supports ~, .. and nested paths"),
     CMD    ("gui",          run_gui,         "gui    - launch graphical shell"),
 
+    CMD    ("usb",          cmd_usb_list,     "usb    - USB flash drives"),
+    CMD_ARG("usb",          cmd_usb,         "usb [ls|get|put|mkdir|rm] - USB flash drive"),
     CMD_ARG("get",          net_http_get,    "get -html \"http://site\" - fetch a web page"),
     CMD_ARG("ping",         net_ping,        "ping <host or IP> - ICMP echo (e.g. ping 10.0.2.2)"),
     CMD    ("net",          net_info,        "net    - network status (MAC, IP, link)"),
@@ -197,7 +233,7 @@ static void cmd_help(void)
     {
         if (commands[i].help)
         {
-            if (lines_on_screen >= 58)
+            if (lines_on_screen >= term_rows - 5)
             {
                 set_color(TERM_COLOR_YELLOW);
                 print(ui_str(UI_HELP_MORE));
@@ -206,16 +242,16 @@ static void cmd_help(void)
                 int advance = 0;
                 while (!advance)
                 {
-                    int k = keyboard_getkey();
+                    int k = read_line_key();    /* the wheel scrolls */
 
-                    if (k == 27 || k == KEY_ESC)
+                    if (k == 27 || k == 3 || k == KEY_ESC)
                     {
                         set_color(base_color);
                         return;
                     }
                     else if (k == KEY_ENTER)
                     {
-                        lines_on_screen = 22;
+                        lines_on_screen = term_rows - 6;
                         advance = 1;
                     }
                     else if (k == ' ')
@@ -244,6 +280,156 @@ static void cmd_help(void)
 static void cmd_talons(void)
 {
     run_nwo_from_dir("/sys/nwsys/games/bin", "Talons.nwo");
+}
+
+static int openas_lower(int c)
+{
+    return (c >= 'A' && c <= 'Z') ? c + ('a' - 'A') : c;
+}
+
+static int openas_ci(const char* a, const char* b)
+{
+    while (*a && *b)
+    {
+        if (openas_lower(*a) != openas_lower(*b)) return 0;
+        a++;
+        b++;
+    }
+    return *a == '\0' && *b == '\0';
+}
+
+static int openas_has_ext(const char* path)
+{
+    int n = 0;
+    while (path[n]) n++;
+
+    if (n >= 4 && openas_ci(path + n - 4, ".png")) return 1;
+    if (n >= 4 && openas_ci(path + n - 4, ".jpg")) return 1;
+    if (n >= 5 && openas_ci(path + n - 5, ".jpeg")) return 1;
+    return 0;
+}
+
+static int openas_is_image(const char* path)
+{
+    unsigned char head[8];
+    unsigned int size = 0;
+    int is_png, is_jpeg;
+
+    if (!openas_has_ext(path)) return 0;
+    if (!fs_read_binary_path(path, head, sizeof(head), &size) || size < 4)
+        return 0;
+
+    is_png = head[0] == 0x89 && head[1] == 'P' &&
+             head[2] == 'N' && head[3] == 'G';
+    is_jpeg = head[0] == 0xFF && head[1] == 0xD8 &&
+              head[2] == 0xFF;
+    return is_png || is_jpeg;
+}
+
+static void openas_join(const char* dir, const char* leaf, char* out, int cap)
+{
+    int n = 0, i = 0;
+
+    while (dir[n] && n < cap - 1) { out[n] = dir[n]; n++; }
+    if (n > 0 && out[n - 1] != '/' && n < cap - 1) out[n++] = '/';
+    while (leaf[i] && n < cap - 1) out[n++] = leaf[i++];
+    out[n] = '\0';
+}
+
+static int openas_resolve(const char* input, char* out, int cap)
+{
+    static const char* const prefixes[] = { "/", "/sys/", "/sys/images/" };
+    const char* cwd;
+    unsigned int i;
+
+    if (input[0] == '/' ||
+        ((input[0] >= 'A' && input[0] <= 'Z') ||
+         (input[0] >= 'a' && input[0] <= 'z')) && input[1] == ':')
+    {
+        int n = 0;
+        while (input[n] && n < cap - 1) { out[n] = input[n]; n++; }
+        out[n] = '\0';
+        return openas_is_image(out);
+    }
+
+    cwd = fs_current_path();
+    openas_join(cwd ? cwd : "/", input, out, cap);
+    if (openas_is_image(out)) return 1;
+
+    for (i = 0; i < sizeof(prefixes) / sizeof(prefixes[0]); i++)
+    {
+        openas_join(prefixes[i], input, out, cap);
+        if (openas_is_image(out)) return 1;
+    }
+    return 0;
+}
+
+static int openas_token(const char** p, char* dst, int cap)
+{
+    int n = 0;
+    const char* s = *p;
+
+    while (*s == ' ' || *s == '\t') s++;
+    if (*s == '"' || *s == '\'')
+    {
+        char quote = *s++;
+        while (*s && *s != quote && n < cap - 1) dst[n++] = *s++;
+        if (*s == quote) s++;
+    }
+    else
+    {
+        while (*s && *s != ' ' && *s != '\t' && n < cap - 1) dst[n++] = *s++;
+    }
+    dst[n] = '\0';
+    *p = s;
+    return n;
+}
+
+static void cmd_openas(const char* args)
+{
+    char file[256], app[64], resolved[300];
+    char app_path[128] = "/sys/nwsys/bin/Paint.nwo";
+    unsigned char head[4];
+    unsigned int size = 0;
+    const char* p = args ? args : "";
+    const char* argv[1];
+
+    if (!openas_token(&p, file, sizeof(file)) || !openas_token(&p, app, sizeof(app)))
+    {
+        print_error("Usage: openAs <file.png|file.jpg> Paint\n");
+        script_command_failed = 1;
+        return;
+    }
+
+    if (!openas_ci(app, "Paint") && !openas_ci(app, "Paint.nwo"))
+    {
+        print_error("openAs: unsupported application '");
+        print_error(app);
+        print_error("' (try Paint)\n");
+        script_command_failed = 1;
+        return;
+    }
+
+    if (!fs_read_binary_path(app_path, head, sizeof(head), &size) ||
+        size < 4 || head[0] != 'N' || head[1] != 'W' ||
+        head[2] != 'O' || head[3] != 'B')
+    {
+        print_error("openAs: Paint application not found.\n");
+        script_command_failed = 1;
+        return;
+    }
+
+    if (!openas_resolve(file, resolved, sizeof(resolved)))
+    {
+        print_error("openAs: cannot open '");
+        print_error(file);
+        print_error("' (expected an existing .png or .jpg file).\n");
+        script_command_failed = 1;
+        return;
+    }
+
+    argv[0] = resolved;
+    nwo_run_app(app_path, 1, argv);
 }
 
 int execute_single_command(char* command)

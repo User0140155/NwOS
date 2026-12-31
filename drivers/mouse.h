@@ -21,5 +21,8 @@ static void mouse_write(unsigned char value);
 static int ps2_wait_output(void);
 
 
+void mouse_add_wheel(int notches);
+int mouse_take_wheel(void);
+
 #endif
 

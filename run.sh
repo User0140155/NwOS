@@ -15,4 +15,5 @@ qemu-system-x86_64 \
     -device intel-hda \
     -device hda-duplex,audiodev=snd0 \
     -drive file=img/disk.img,format=raw,if=ide,index=0 \
-    -display sdl,grab-mod=rctrl
+    -display sdl,grab-mod=rctrl \
+    -drive file=img/additional.img,format=raw,if=ide,index=1

@@ -1,5 +1,9 @@
 #include "nwos_internal.h"
 #include "network/rtl8822.h"
+#include "network/net.h"
+#include "term/theme.h"
+
+extern int gui_term_capture;
 
 void nwfetch(void)
 {
@@ -56,10 +60,20 @@ void nwfetch(void)
 
     print("\n");
 
+    int picture = !gui_term_capture && theme_furry_active();
+
     for (int row = 0; row < 15; row++)
     {
         set_color(logo_color[row]);
-        print(logo[row]);
+        if (picture)
+        {
+            for (int col = 0; col < THEME_LOGO_COLS; col++)
+                putchar_os(THEME_LOGO_FIRST + (uint32_t)(row * THEME_LOGO_COLS + col));
+        }
+        else
+        {
+            print(logo[row]);
+        }
         print("  ");
 
         switch (row)
@@ -132,34 +146,45 @@ void nwfetch(void)
             case 11:
                 set_color(TERM_COLOR_CYAN);  print("Network: ");
                 set_color(TERM_COLOR_WHITE);
-                print("e1000/rtl8169/rtl8139/ne2k/pcnet");
-                if (rtl8822_present())
                 {
-                    print(" | wifi: ");
-                    print(rtl8822_detected_name());
-                    print(rtl8822_initialized() ? " [pci ok]" : " [detected]");
+                    net_detect();
+                    print(net_detected_adapter_name());
                 }
                 break;
 
             case 12:
-                set_color(TERM_COLOR_CYAN);  print("IP: ");
-                set_color(TERM_COLOR_WHITE); print("10.0.2.15");
+                set_color(TERM_COLOR_CYAN);  print("Driver: ");
+                set_color(TERM_COLOR_WHITE);
+                print(net_active_driver_name());
+                if (net_is_ready()) {
+                    print(net_link_status() ? " [link up]" : " [link down]");
+                    {
+                        char macbuf[20];
+                        net_format_mac(macbuf, sizeof(macbuf));
+                        print("  MAC ");
+                        print(macbuf);
+                    }
+                } else if (rtl8822_present()) {
+                    print(" | wifi: ");
+                    print(rtl8822_detected_name());
+                }
                 break;
 
             case 13:
-                set_color(TERM_COLOR_CYAN);  print("Disk: ");
+                set_color(TERM_COLOR_CYAN);  print("IP/Disk: ");
                 set_color(TERM_COLOR_WHITE);
+                if (net_is_ready()) print("10.0.2.15  ");
+                else print("no-net  ");
                 if (have_disk_usage)
                 {
                     print_int((int)disk_usage.used_percent);
                     print("% used, ");
                     print_size_human(disk_usage.free_bytes);
-                    print(" free of ");
-                    print_size_human(disk_usage.capacity_bytes);
+                    print(" free");
                 }
                 else
                 {
-                    print("unavailable");
+                    print("disk n/a");
                 }
                 break;
 

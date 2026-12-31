@@ -1,4 +1,5 @@
 #include "hda.h"
+#include "audio.h"
 
 #ifndef HDA_HOST_TEST
 #include "pci.h"
@@ -47,69 +48,83 @@ void sleep(unsigned int ms);
 
 #define MAX_WIDGETS 128
 #define MAX_PINS 16
+#define HDA_MAX_CONTROLLERS 4
 
-static volatile uint8_t* g_base;
-static int g_ready;
+typedef struct {
+    uint8_t codec;
+    uint8_t nid;
+} hda_dac_t;
+
+typedef struct {
+    uint8_t codec;
+    uint8_t nid;
+    uint8_t amp_caps;
+} hda_amp_t;
+
+typedef struct {
+    volatile uint8_t* base;
+    int ready;
+    const char* name;
+    uint32_t* corb;
+    uint64_t* rirb;
+    uint8_t* bdl;
+    uint64_t ring_phys;
+    unsigned corb_entries, rirb_entries, corb_wp, rirb_rp;
+    unsigned codec;
+    uint32_t sd;
+    uint32_t codec_id;
+    unsigned dac_count;
+    hda_dac_t dacs[MAX_PINS];
+    unsigned amp_count;
+    hda_amp_t amps[MAX_WIDGETS * 2];
+    int playing;
+    uint8_t* pcm;
+    uint64_t pcm_phys;
+    uint32_t pcm_size;
+    uint32_t end_bytes;
+    uint32_t last_lpib;
+} hda_ctl_t;
+
+static hda_ctl_t g_ctl[HDA_MAX_CONTROLLERS];
+static unsigned g_ctl_count;
+static hda_ctl_t* g_cur = &g_ctl[0];
 #ifndef HDA_HOST_TEST
 static int g_attempted;
 #endif
 
-static uint32_t* g_corb;
-static uint64_t* g_rirb;
-static uint8_t* g_bdl;
-static uint64_t g_ring_phys;
-static unsigned g_corb_entries;
-static unsigned g_rirb_entries;
-static unsigned g_corb_wp;
-static unsigned g_rirb_rp;
-static unsigned g_codec;
-static uint32_t g_sd;
-static uint32_t g_codec_id;
-static const char* g_controller_name = "High Definition Audio";
-
-static unsigned g_dac_count;
-static uint8_t g_dacs[MAX_PINS];
-
-static int g_playing;
-static uint8_t* g_pcm;
-static uint64_t g_pcm_phys;
-static uint32_t g_pcm_size;
-static uint32_t g_end_bytes;
-static uint32_t g_last_lpib;
-
 static uint8_t hda_r8(uint32_t off)
 {
     HDA_BEFORE_READ(off);
-    return *(volatile uint8_t*)(g_base + off);
+    return *(volatile uint8_t*)(g_cur->base + off);
 }
 
 static uint16_t hda_r16(uint32_t off)
 {
     HDA_BEFORE_READ(off);
-    return *(volatile uint16_t*)(g_base + off);
+    return *(volatile uint16_t*)(g_cur->base + off);
 }
 
 static uint32_t hda_r32(uint32_t off)
 {
     HDA_BEFORE_READ(off);
-    return *(volatile uint32_t*)(g_base + off);
+    return *(volatile uint32_t*)(g_cur->base + off);
 }
 
 static void hda_w8(uint32_t off, uint8_t v)
 {
-    *(volatile uint8_t*)(g_base + off) = v;
+    *(volatile uint8_t*)(g_cur->base + off) = v;
     HDA_AFTER_WRITE(off);
 }
 
 static void hda_w16(uint32_t off, uint16_t v)
 {
-    *(volatile uint16_t*)(g_base + off) = v;
+    *(volatile uint16_t*)(g_cur->base + off) = v;
     HDA_AFTER_WRITE(off);
 }
 
 static void hda_w32(uint32_t off, uint32_t v)
 {
-    *(volatile uint32_t*)(g_base + off) = v;
+    *(volatile uint32_t*)(g_cur->base + off) = v;
     HDA_AFTER_WRITE(off);
 }
 
@@ -174,24 +189,25 @@ static void cache_flush(const void* p, uint32_t n)
 
 static int codec_cmd(uint32_t cmd, uint32_t* response)
 {
-    unsigned next = (g_corb_wp + 1) % g_corb_entries;
+    hda_ctl_t* c = g_cur;
+    unsigned next = (c->corb_wp + 1) % c->corb_entries;
 
-    g_corb[next] = cmd;
-    cache_flush(&g_corb[next], 4);
-    g_corb_wp = next;
+    c->corb[next] = cmd;
+    cache_flush(&c->corb[next], 4);
+    c->corb_wp = next;
     hda_w16(R_CORBWP, (uint16_t)next);
 
     for (unsigned i = 0; i < 200; i++)
     {
         unsigned wp = hda_r16(R_RIRBWP) & 0xFFu;
 
-        if (wp != g_rirb_rp)
+        if (wp != c->rirb_rp)
         {
-            g_rirb_rp = (g_rirb_rp + 1) % g_rirb_entries;
-            cache_flush(&g_rirb[g_rirb_rp], 8);
+            c->rirb_rp = (c->rirb_rp + 1) % c->rirb_entries;
+            cache_flush(&c->rirb[c->rirb_rp], 8);
 
             if (response)
-                *response = (uint32_t)(g_rirb[g_rirb_rp] & 0xFFFFFFFFull);
+                *response = (uint32_t)(c->rirb[c->rirb_rp] & 0xFFFFFFFFull);
 
             hda_w8(R_RIRBSTS, 0x01);
             return 1;
@@ -205,13 +221,13 @@ static int codec_cmd(uint32_t cmd, uint32_t* response)
 
 static uint32_t verb12(unsigned nid, unsigned verb, unsigned payload)
 {
-    return ((uint32_t)g_codec << 28) | ((uint32_t)nid << 20) |
+    return ((uint32_t)g_cur->codec << 28) | ((uint32_t)nid << 20) |
            ((uint32_t)verb << 8) | (payload & 0xFFu);
 }
 
 static uint32_t verb4(unsigned nid, unsigned verb, unsigned payload)
 {
-    return ((uint32_t)g_codec << 28) | ((uint32_t)nid << 20) |
+    return ((uint32_t)g_cur->codec << 28) | ((uint32_t)nid << 20) |
            ((uint32_t)verb << 16) | (payload & 0xFFFFu);
 }
 
@@ -313,6 +329,28 @@ static unsigned conn_list(unsigned nid, uint8_t* out, unsigned max)
     return n;
 }
 
+static void remember_amp(unsigned nid, unsigned amp_caps)
+{
+    hda_ctl_t* c = g_cur;
+
+    if (!(amp_caps & 0x01u))        /* no mute capability */
+        return;
+
+    for (unsigned i = 0; i < c->amp_count; i++)
+    {
+        if (c->amps[i].codec == c->codec && c->amps[i].nid == nid)
+            return;
+    }
+
+    if (c->amp_count < MAX_WIDGETS * 2)
+    {
+        c->amps[c->amp_count].codec = (uint8_t)c->codec;
+        c->amps[c->amp_count].nid = (uint8_t)nid;
+        c->amps[c->amp_count].amp_caps = (uint8_t)(amp_caps & 0x7Fu);
+        c->amp_count++;
+    }
+}
+
 static void unmute_widget(unsigned nid, unsigned caps, unsigned in_index,
                           unsigned afg)
 {
@@ -322,12 +360,14 @@ static void unmute_widget(unsigned nid, unsigned caps, unsigned in_index,
     {
         amp_caps = (caps & 0x08u) ? get_param(nid, 0x12) : get_param(afg, 0x12);
         set_verb16(nid, 0x3, 0xB000u | (amp_caps & 0x7Fu));
+        remember_amp(nid, amp_caps);
     }
 
     if (caps & 0x02u)               /* input amplifier */
     {
         amp_caps = (caps & 0x08u) ? get_param(nid, 0x0D) : get_param(afg, 0x0D);
         set_verb16(nid, 0x3, 0x7000u | (in_index << 8) | (amp_caps & 0x7Fu));
+        remember_amp(nid, amp_caps);
     }
 }
 
@@ -369,23 +409,28 @@ static int route_to_dac(unsigned nid, unsigned afg, int depth, unsigned* dac)
     return 0;
 }
 
-static void remember_dac(unsigned dac)
+static void remember_dac(unsigned codec, unsigned dac)
 {
-    for (unsigned i = 0; i < g_dac_count; i++)
+    hda_ctl_t* c = g_cur;
+
+    for (unsigned i = 0; i < c->dac_count; i++)
     {
-        if (g_dacs[i] == dac)
+        if (c->dacs[i].codec == codec && c->dacs[i].nid == dac)
             return;
     }
 
-    if (g_dac_count < MAX_PINS)
-        g_dacs[g_dac_count++] = (uint8_t)dac;
+    if (c->dac_count < MAX_PINS)
+    {
+        c->dacs[c->dac_count].codec = (uint8_t)codec;
+        c->dacs[c->dac_count].nid = (uint8_t)dac;
+        c->dac_count++;
+    }
 }
 
 static int setup_codec(unsigned codec)
 {
-    g_codec = codec;
-    g_codec_id = get_param(0, 0x00); /* codec vendor/device identifier */
-    g_dac_count = 0;
+    g_cur->codec = codec;
+    g_cur->codec_id = get_param(0, 0x00);
 
     uint32_t root = get_param(0, 0x04);
     unsigned fg_start = (root >> 16) & 0xFFu;
@@ -397,7 +442,7 @@ static int setup_codec(unsigned codec)
         unsigned afg = fg_start + f;
 
         if ((get_param(afg, 0x05) & 0xFFu) != 0x01u)
-            continue;                       /* not an audio function group */
+            continue;
 
         set_verb(afg, 0x705, 0);            /* D0 */
         hda_sleep(10);
@@ -426,7 +471,7 @@ static int setup_codec(unsigned codec)
                 continue;
             if (conn == 1)                  /* no physical connection */
                 continue;
-            if (dev > 2)                    /* line out, speaker, headphone */
+            if (dev > 2 && dev != 4 && dev != 5)
                 continue;
 
             unsigned dac = 0;
@@ -439,7 +484,7 @@ static int setup_codec(unsigned codec)
             if (pincaps & 0x10000u)         /* EAPD capable */
                 set_verb(nid, 0x70C, 0x02);
 
-            remember_dac(dac);
+            remember_dac(codec, dac);
             routed = 1;
         }
     }
@@ -485,28 +530,29 @@ static int rings_init(void)
     mmu_mark_mmio_uncached(phys, 4096);
 #endif
 
-    g_ring_phys = phys;
-    g_corb = (uint32_t*)mem;
-    g_rirb = (uint64_t*)(mem + 1024);
-    g_bdl = mem + 3072;
+    hda_ctl_t* c = g_cur;
+    c->ring_phys = phys;
+    c->corb = (uint32_t*)mem;
+    c->rirb = (uint64_t*)(mem + 1024);
+    c->bdl = mem + 3072;
 
     uint8_t csz = hda_r8(R_CORBSIZE);
 
     hda_w8(R_CORBCTL, 0);
     wait8(R_CORBCTL, 0x02, 0, 50);
 
-    if (csz & 0x40u)       { g_corb_entries = 256; hda_w8(R_CORBSIZE, (uint8_t)((csz & ~3u) | 2u)); }
-    else if (csz & 0x20u)  { g_corb_entries = 16;  hda_w8(R_CORBSIZE, (uint8_t)((csz & ~3u) | 1u)); }
-    else                   { g_corb_entries = 2;   hda_w8(R_CORBSIZE, (uint8_t)(csz & ~3u)); }
+    if (csz & 0x40u)       { c->corb_entries = 256; hda_w8(R_CORBSIZE, (uint8_t)((csz & ~3u) | 2u)); }
+    else if (csz & 0x20u)  { c->corb_entries = 16;  hda_w8(R_CORBSIZE, (uint8_t)((csz & ~3u) | 1u)); }
+    else                   { c->corb_entries = 2;   hda_w8(R_CORBSIZE, (uint8_t)(csz & ~3u)); }
 
     uint8_t rsz = hda_r8(R_RIRBSIZE);
 
     hda_w8(R_RIRBCTL, 0);
     wait8(R_RIRBCTL, 0x02, 0, 50);
 
-    if (rsz & 0x40u)       { g_rirb_entries = 256; hda_w8(R_RIRBSIZE, (uint8_t)((rsz & ~3u) | 2u)); }
-    else if (rsz & 0x20u)  { g_rirb_entries = 16;  hda_w8(R_RIRBSIZE, (uint8_t)((rsz & ~3u) | 1u)); }
-    else                   { g_rirb_entries = 2;   hda_w8(R_RIRBSIZE, (uint8_t)(rsz & ~3u)); }
+    if (rsz & 0x40u)       { c->rirb_entries = 256; hda_w8(R_RIRBSIZE, (uint8_t)((rsz & ~3u) | 2u)); }
+    else if (rsz & 0x20u)  { c->rirb_entries = 16;  hda_w8(R_RIRBSIZE, (uint8_t)((rsz & ~3u) | 1u)); }
+    else                   { c->rirb_entries = 2;   hda_w8(R_RIRBSIZE, (uint8_t)(rsz & ~3u)); }
 
     hda_w32(R_CORBLBASE, (uint32_t)phys);
     hda_w32(R_CORBUBASE, (uint32_t)(phys >> 32));
@@ -518,11 +564,11 @@ static int rings_init(void)
     hda_w16(R_CORBRP, 0);
     wait16(R_CORBRP, 0x8000u, 0, 50);
 
-    g_corb_wp = 0;
+    c->corb_wp = 0;
     hda_w16(R_CORBWP, 0);
 
     hda_w16(R_RIRBWP, 0x8000u);
-    g_rirb_rp = 0;
+    c->rirb_rp = 0;
     hda_w16(R_RINTCNT, 1);
 
     hda_w8(R_RIRBCTL, 0x03);
@@ -533,16 +579,22 @@ static int rings_init(void)
 
 int hda_ready(void)
 {
-    return g_ready;
+    return g_ctl_count != 0;
 }
 
 int hda_is_playing(void)
 {
-    return g_playing;
+    for (unsigned k = 0; k < g_ctl_count; k++)
+        if (g_ctl[k].playing)
+            return 1;
+    return 0;
 }
 
-static int hda_bring_up(void)
+static int hda_bring_up(hda_ctl_t* c, const char* name)
 {
+    g_cur = c;
+    c->name = name;
+
     if (!controller_reset())
         return 0;
 
@@ -553,7 +605,7 @@ static int hda_bring_up(void)
     if (oss == 0)
         return 0;
 
-    g_sd = 0x80u + iss * 0x20u;
+    c->sd = 0x80u + iss * 0x20u;
 
     unsigned codecs = hda_r16(R_STATESTS) & 0x7FFFu;
 
@@ -563,33 +615,84 @@ static int hda_bring_up(void)
     if (!rings_init())
         return 0;
 
-    for (unsigned c = 0; c < 15; c++)
+    unsigned first_codec = 0;
+    uint32_t first_codec_id = 0;
+    int any = 0;
+
+    c->dac_count = 0;
+    c->amp_count = 0;
+
+    for (unsigned codec = 0; codec < 15; codec++)
     {
-        if (!(codecs & (1u << c)))
+        if (!(codecs & (1u << codec)))
             continue;
 
-        if (setup_codec(c))
+        if (setup_codec(codec))
         {
-            g_ready = 1;
-            return 1;
+            if (!any)
+            {
+                first_codec = codec;
+                first_codec_id = c->codec_id;
+            }
+            any = 1;
         }
     }
 
-    return 0;
+    if (any)
+    {
+        c->codec = first_codec;
+        c->codec_id = first_codec_id;
+        c->ready = 1;
+    }
+
+    return any;
+}
+
+void hda_set_volume(int percent)
+{
+    if (g_ctl_count == 0)
+        return;
+
+    if (percent > 50)
+        percent = 50;
+
+    for (unsigned k = 0; k < g_ctl_count; k++)
+    {
+        hda_ctl_t* c = &g_ctl[k];
+        g_cur = c;
+
+        for (unsigned i = 0; i < c->amp_count; i++)
+        {
+            unsigned caps = c->amps[i].amp_caps;
+            unsigned max_step = (caps >> 2) & 0x7Fu;
+            unsigned num_steps = ((caps >> 1) & 0x3F) + 1u;
+
+            if (max_step == 0x7Fu || num_steps == 0)  /* unknown amp range */
+                continue;
+
+            unsigned gain = (unsigned)percent * num_steps / 50u;
+            g_cur->codec = c->amps[i].codec;
+            set_verb16(c->amps[i].nid, 0x3,
+                       0x8000u | (gain << 8) | (caps & 0x7Fu));
+        }
+    }
+
+    g_cur = &g_ctl[0];
 }
 
 const char* hda_controller_name(void)
 {
-    return g_controller_name;
+    return g_ctl_count ? g_ctl[0].name : "High Definition Audio";
 }
 
 const char* hda_codec_name(void)
 {
-    unsigned vendor = (g_codec_id >> 16) & 0xFFFFu;
+    uint32_t codec_id = g_ctl_count ? g_ctl[0].codec_id : 0;
+    unsigned vendor = (codec_id >> 16) & 0xFFFFu;
 
-    if (g_codec_id == 0)
+    if (codec_id == 0)
         return "unknown HDA codec";
-    if (g_codec_id == 0x10EC0257u)
+    if (codec_id == 0x10EC0257u)
         return "Realtek ALC257 (marketed by Lenovo as ALC3287)";
     if (vendor == 0x10ECu)
         return "Realtek HDA codec";
@@ -607,7 +710,8 @@ const char* hda_codec_name(void)
 #ifdef HDA_HOST_TEST
 int hda_init(void)
 {
-    return hda_bring_up();
+    g_ctl[0].name = "High Definition Audio";
+    return hda_bring_up(&g_ctl[0], g_ctl[0].name) ? 1 : 0;
 }
 #else
 #define HDA_PCI_SCAN_MAX 256
@@ -651,7 +755,7 @@ int hda_init(void)
     int count;
     int audio_count = 0;
 
-    if (g_ready)
+    if (g_ctl_count)
         return 1;
     if (g_attempted)
         return 0;
@@ -695,18 +799,25 @@ int hda_init(void)
         if (!pci_get_mmio_bar(dev, 0, &bar, &is64) || bar == 0)
             continue;
 
-        mmu_mark_mmio_uncached(bar, 0x4000);
-        g_base = (volatile uint8_t*)(uintptr_t)bar;
-        g_controller_name = hda_name_for_pci(dev);
-        g_codec_id = 0;
-        g_dac_count = 0;
-        g_sd = 0;
+        if (g_ctl_count >= HDA_MAX_CONTROLLERS)
+            break;
 
-        if (hda_bring_up())
-            return 1;
+        mmu_mark_mmio_uncached(bar, 0x4000);
+        hda_ctl_t* c = &g_ctl[g_ctl_count];
+        c->base = (volatile uint8_t*)(uintptr_t)bar;
+        c->name = hda_name_for_pci(dev);
+        c->codec_id = 0;
+        c->dac_count = 0;
+        c->amp_count = 0;
+        c->sd = 0;
+        c->ready = 0;
+
+        if (hda_bring_up(c, c->name))
+            g_ctl_count++;
     }
 
-    return 0;
+    g_cur = &g_ctl[0];
+    return g_ctl_count != 0;
 }
 #endif
 
@@ -714,79 +825,119 @@ int hda_init(void)
 /* Playback                                                            */
 /* ------------------------------------------------------------------ */
 
-static void stream_stop(void)
+static void stream_stop(hda_ctl_t* c)
 {
-    uint32_t ctl = hda_r32(g_sd + SD_CTL);
+    g_cur = c;
+    uint32_t ctl = hda_r32(c->sd + SD_CTL);
 
-    hda_w32(g_sd + SD_CTL, ctl & ~0x2u);
-    wait32(g_sd + SD_CTL, 0x2u, 0, 20);
+    hda_w32(c->sd + SD_CTL, ctl & ~0x2u);
+    wait32(c->sd + SD_CTL, 0x2u, 0, 20);
 }
 
-static int stream_reset(void)
+static int stream_reset(hda_ctl_t* c)
 {
-    uint32_t ctl = hda_r32(g_sd + SD_CTL);
+    g_cur = c;
+    uint32_t ctl = hda_r32(c->sd + SD_CTL);
 
-    hda_w32(g_sd + SD_CTL, (ctl & ~0x2u) | 1u);
+    hda_w32(c->sd + SD_CTL, (ctl & ~0x2u) | 1u);
 
-    if (!wait32(g_sd + SD_CTL, 1u, 1u, 50))
+    if (!wait32(c->sd + SD_CTL, 1u, 1u, 50))
         return 0;
 
-    hda_w32(g_sd + SD_CTL, hda_r32(g_sd + SD_CTL) & ~1u);
+    hda_w32(c->sd + SD_CTL, hda_r32(c->sd + SD_CTL) & ~1u);
 
-    return wait32(g_sd + SD_CTL, 1u, 0u, 50);
+    return wait32(c->sd + SD_CTL, 1u, 0u, 50);
 }
 
-static void release_pcm(void)
+static void release_pcm(uint8_t* pcm, uint32_t size)
 {
 #ifndef HDA_HOST_TEST
-    if (g_pcm)
-        pmm_free_pages((uintptr_t)g_pcm, (g_pcm_size + 4095u) / 4096u);
+    if (pcm)
+        pmm_free_pages((uintptr_t)pcm, (size + 4095u) / 4096u);
+#else
+    (void)pcm; (void)size;
 #endif
-    g_pcm = 0;
-    g_pcm_size = 0;
+}
+
+static void stop_all(int free_pcm)
+{
+    uint8_t* pcm = 0;
+    uint32_t pcm_size = 0;
+
+    for (unsigned k = 0; k < g_ctl_count; k++)
+    {
+        hda_ctl_t* c = &g_ctl[k];
+        if (!c->playing)
+            continue;
+        stream_stop(c);
+        c->playing = 0;
+        if (!pcm)
+        {
+            pcm = c->pcm;
+            pcm_size = c->pcm_size;
+        }
+        c->pcm = 0;
+        c->pcm_size = 0;
+    }
+
+    if (free_pcm)
+        release_pcm(pcm, pcm_size);
 }
 
 void hda_stop(void)
 {
-    if (!g_playing)
-        return;
-    stream_stop();
-    g_playing = 0;
-    release_pcm();
+    stop_all(1);
 }
 
 void hda_service(void)
 {
-    if (!g_playing)
-        return;
+    int any = 0;
+    uint8_t* pcm = 0;
+    uint32_t pcm_size = 0;
 
-    uint32_t lpib = hda_r32(g_sd + SD_LPIB);
-
-    if (lpib >= g_end_bytes || lpib < g_last_lpib)
+    for (unsigned k = 0; k < g_ctl_count; k++)
     {
-        stream_stop();
-        g_playing = 0;
-        release_pcm();
-        return;
+        hda_ctl_t* c = &g_ctl[k];
+        if (!c->playing)
+            continue;
+        g_cur = c;
+
+        uint32_t lpib = hda_r32(c->sd + SD_LPIB);
+
+        if (lpib >= c->end_bytes || lpib < c->last_lpib)
+        {
+            stream_stop(c);
+            c->playing = 0;
+            if (!pcm)
+            {
+                pcm = c->pcm;
+                pcm_size = c->pcm_size;
+            }
+            c->pcm = 0;
+            c->pcm_size = 0;
+        }
+        else
+        {
+            c->last_lpib = lpib;
+            any = 1;
+        }
     }
 
-    g_last_lpib = lpib;
+    g_cur = &g_ctl[0];
+    if (!any && pcm)
+        release_pcm(pcm, pcm_size);
 }
 
 void hda_wait(void)
 {
-    for (unsigned i = 0; g_playing && i < 15000; i++)
+    for (unsigned i = 0; hda_is_playing() && i < 15000; i++)
     {
         hda_service();
         hda_sleep(2);
     }
 
-    if (g_playing)
-    {
-        stream_stop();
-        g_playing = 0;
-        release_pcm();
-    }
+    if (hda_is_playing())
+        stop_all(1);
 }
 
 int hda_play_wav(const uint8_t* wav, uint32_t size)
@@ -797,16 +948,12 @@ int hda_play_wav(const uint8_t* wav, uint32_t size)
     uint32_t total;
     uint64_t phys = 0;
     uint8_t* mem;
+    int started = 0;
 
-    if (!g_ready)
+    if (g_ctl_count == 0)
         return 0;
 
-    if (g_playing)
-    {
-        stream_stop();
-        g_playing = 0;
-        release_pcm();
-    }
+    stop_all(1);
 
     if (!wav_parse(wav, size, &info))
         return 0;
@@ -833,52 +980,70 @@ int hda_play_wav(const uint8_t* wav, uint32_t size)
     wav_convert_48k_stereo16(&info, (int16_t*)mem, frames);
     cache_flush(mem, total);
 
-    g_pcm = mem;
-    g_pcm_phys = phys;
-    g_pcm_size = total;
-    g_end_bytes = data_bytes;
-    g_last_lpib = 0;
-
-    /* two buffer descriptors covering the buffer */
+    /* two buffer descriptors covering the shared PCM buffer */
     uint32_t half = total / 2u;
-    uint32_t* bdl = (uint32_t*)g_bdl;
 
-    bdl[0] = (uint32_t)phys;
-    bdl[1] = (uint32_t)(phys >> 32);
-    bdl[2] = half;
-    bdl[3] = 0;
-    bdl[4] = (uint32_t)(phys + half);
-    bdl[5] = (uint32_t)((phys + half) >> 32);
-    bdl[6] = total - half;
-    bdl[7] = 0;
-    cache_flush(g_bdl, 32);
-
-    if (!stream_reset())
+    for (unsigned k = 0; k < g_ctl_count; k++)
     {
-        release_pcm();
-        return 0;
+        hda_ctl_t* c = &g_ctl[k];
+        if (!c->ready)
+            continue;
+        g_cur = c;
+
+        uint32_t* bdl = (uint32_t*)c->bdl;
+        bdl[0] = (uint32_t)phys;
+        bdl[1] = (uint32_t)(phys >> 32);
+        bdl[2] = half;
+        bdl[3] = 0;
+        bdl[4] = (uint32_t)(phys + half);
+        bdl[5] = (uint32_t)((phys + half) >> 32);
+        bdl[6] = total - half;
+        bdl[7] = 0;
+        cache_flush(c->bdl, 32);
+
+        c->pcm = mem;
+        c->pcm_phys = phys;
+        c->pcm_size = total;
+        c->end_bytes = data_bytes;
+        c->last_lpib = 0;
+
+        if (!stream_reset(c))
+            continue;
+
+        /* every DAC on every codec of this controller plays the same stream */
+        for (unsigned i = 0; i < c->dac_count; i++)
+        {
+            g_cur->codec = c->dacs[i].codec;
+            set_verb16(c->dacs[i].nid, 0x2, 0x0011u);        /* 48 kHz 16-bit stereo */
+            set_verb(c->dacs[i].nid, 0x706, (HDA_STREAM_TAG << 4)); /* stream 1, ch 0 */
+        }
+
+        g_cur = c;
+        hda_w32(c->sd + SD_CTL, (hda_r32(c->sd + SD_CTL) & 0x000F00FFu & ~0x2u) |
+                                (HDA_STREAM_TAG << 20));
+        hda_w32(c->sd + SD_CBL, total);
+        hda_w16(c->sd + SD_LVI, 1);
+        hda_w16(c->sd + SD_FMT, 0x0011u);
+        hda_w32(c->sd + SD_BDPL, (uint32_t)(c->ring_phys + 3072));
+        hda_w32(c->sd + SD_BDPU, (uint32_t)((c->ring_phys + 3072) >> 32));
+        hda_w8(c->sd + SD_STS, 0x1C);
+
+        hda_w32(c->sd + SD_CTL, hda_r32(c->sd + SD_CTL) | 0x2u); /* RUN */
+        c->playing = 1;
+        started = 1;
     }
 
-    /* every DAC found by the codec scan plays the same stream */
-    for (unsigned i = 0; i < g_dac_count; i++)
+    g_cur = &g_ctl[0];
+    if (!started)
     {
-        set_verb16(g_dacs[i], 0x2, 0x0011u);                /* 48 kHz 16-bit stereo */
-        set_verb(g_dacs[i], 0x706, (HDA_STREAM_TAG << 4));  /* stream 1, channel 0 */
+        for (unsigned k = 0; k < g_ctl_count; k++)
+        {
+            g_ctl[k].pcm = 0;
+            g_ctl[k].pcm_size = 0;
+        }
+        release_pcm(mem, total);
     }
-
-    hda_w32(g_sd + SD_CTL, (hda_r32(g_sd + SD_CTL) & 0x000F00FFu & ~0x2u) |
-                           (HDA_STREAM_TAG << 20));
-    hda_w32(g_sd + SD_CBL, total);
-    hda_w16(g_sd + SD_LVI, 1);
-    hda_w16(g_sd + SD_FMT, 0x0011u);
-    hda_w32(g_sd + SD_BDPL, (uint32_t)(g_ring_phys + 3072));
-    hda_w32(g_sd + SD_BDPU, (uint32_t)((g_ring_phys + 3072) >> 32));
-    hda_w8(g_sd + SD_STS, 0x1C);
-
-    hda_w32(g_sd + SD_CTL, hda_r32(g_sd + SD_CTL) | 0x2u);     /* RUN */
-
-    g_playing = 1;
-    return 1;
+    return started;
 }
 
 static uint32_t le16(const uint8_t* p)
@@ -1003,6 +1168,11 @@ uint32_t wav_convert_stereo16(const wav_info_t* info, int16_t* out,
 
     right = info->channels > 1 ? 1u : 0u;
 
+    /* Software gain: 50 = unity (original volume), 0 = silence, 100 = 2x.
+       Applied equally to every backend so soundvolume works on all drivers. */
+    int vol = audio_volume();
+    int gain = vol <= 50 ? vol * 2 : 200 + (vol - 50) * 2;
+
     for (uint32_t i = 0; i < out_frames; i++)
     {
         uint64_t pos = ((uint64_t)i * info->rate << 16) / out_rate;
@@ -1021,8 +1191,15 @@ uint32_t wav_convert_stereo16(const wav_info_t* info, int16_t* out,
         int32_t r0 = sample_at(info, idx, right);
         int32_t r1 = sample_at(info, next, right);
 
-        out[i * 2]     = (int16_t)(l0 + (((l1 - l0) * frac) >> 16));
-        out[i * 2 + 1] = (int16_t)(r0 + (((r1 - r0) * frac) >> 16));
+        int32_t l = (l0 + (((l1 - l0) * frac) >> 16)) * gain / 100;
+        int32_t r = (r0 + (((r1 - r0) * frac) >> 16)) * gain / 100;
+
+        if (l > 32767) l = 32767;
+        if (l < -32768) l = -32768;
+        if (r > 32767) r = 32767;
+        if (r < -32768) r = -32768;
+        out[i * 2]     = (int16_t)l;
+        out[i * 2 + 1] = (int16_t)r;
     }
 
     return out_frames;

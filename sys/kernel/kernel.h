@@ -10,10 +10,11 @@
 /* VERSIONS + NAME */
 
 #define OS_NAME            "NwOS"
+#define OS_PRODUCT         "NwOS 2"
 #define OS_VERSION_MAJOR   2
-#define OS_VERSION_MINOR   4
+#define OS_VERSION_MINOR   5
 #define OS_VERSION_PATCH   0
-#define OS_MADE_DATE      "2026.11.29"
+#define OS_MADE_DATE      "2026.12.28"
 
 #define OS_STR_HELPER(x)   #x
 #define OS_STR(x)          OS_STR_HELPER(x)

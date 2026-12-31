@@ -1,3 +1,4 @@
+#include "../desk/desk.h"
 #include "../audio/game_sfx.h"
 #include "../nwo_loader.h"
 #include "nwo_vm.h"
@@ -256,7 +257,7 @@ void nwo_run_argv(const char* filename, int argc, const char* const* argv)
         mouse_set_bounds((int)fb_get_width(), (int)fb_get_height());
     }
 
-    if (use_gui_canvas)
+    if (use_gui_canvas && !desk_in_task())
     {
         /* Run GUI program inside its own window while keeping caller context. */
         int rc = nwo_default_window(filename, filename);
@@ -300,6 +301,8 @@ void nwo_run_argv(const char* filename, int argc, const char* const* argv)
     nwo_vm_set_args(argc, argv);
 
     int cancelled;
+    if (use_gui_canvas)
+        graphics_begin();       /* NwDesk: the widgets get their own window */
     nwo_vm_cancel_begin();
     result = nwo_execute(&program);
     cancelled = nwo_vm_cancelled();
@@ -374,6 +377,7 @@ int nwo_run_console_argv(const char* filename, int argc,
     }
 
     print("NWO: executing (Ctrl+C stops)...\n\n");
+    nwo_vm_set_args(argc, argv);
     nwo_vm_cancel_begin();   /* enable Ctrl+C in console mode too */
     result = nwo_execute(&program);
     nwo_vm_cancel_end();
@@ -382,7 +386,10 @@ int nwo_run_console_argv(const char* filename, int argc,
     return result;
 }
 
-int nwo_run_in_window(const char* filename, int x, int y, int w, int h)
+int nwo_run_in_window_argv(const char* filename, int argc,
+                           const char* const* argv,
+                           int x, int y, int w, int h,
+                           uint16_t runtime_dir)
 {
     NwoProgram program;
     int result;
@@ -399,7 +406,7 @@ int nwo_run_in_window(const char* filename, int x, int y, int w, int h)
     nwo_security_check(filename);
 
     if (!fb_is_available())
-        return nwo_run_console(filename);
+        return nwo_run_console_argv(filename, argc, argv);
 
     is_gui = nwo_program_is_gui(filename);
     nwo_run_enter();
@@ -408,9 +415,14 @@ int nwo_run_in_window(const char* filename, int x, int y, int w, int h)
         /* GUI-spawn programs manage their own window/widgets. */
         if (!nwo_load(filename, &program))
         {
+            current_dir = runtime_dir;
             nwo_run_leave();
             return -1;
         }
+        /* Loading needs the application's parent directory, but relative file
+           operations performed by the app must stay in the caller's directory. */
+        current_dir = runtime_dir;
+        nwo_vm_set_args(argc, argv);
         nwo_vm_cancel_begin();
         result = nwo_execute(&program);
         nwo_unload(&program);
@@ -434,10 +446,12 @@ int nwo_run_in_window(const char* filename, int x, int y, int w, int h)
     }
 
     nwo_vm_window_begin(cx, cy, cw, ch);
+    nwo_vm_set_args(argc, argv);
     nwo_vm_cancel_begin();
 
     if (!nwo_load(filename, &program))
     {
+        current_dir = runtime_dir;
         nwo_vm_cancel_end();
         nwo_vm_window_end();
         fb_subsurface_end();
@@ -447,6 +461,7 @@ int nwo_run_in_window(const char* filename, int x, int y, int w, int h)
         return -1;
     }
 
+    current_dir = runtime_dir;
     result = nwo_execute(&program);
     cancelled = nwo_vm_cancelled();
     nwo_unload(&program);
@@ -459,6 +474,37 @@ int nwo_run_in_window(const char* filename, int x, int y, int w, int h)
         fb_draw_text(cx + 12, cy + 12, "Stopped by Ctrl+C.", 0x00FFD07A);
 
     nwo_run_leave();
+    return result;
+}
+
+int nwo_run_in_window(const char* filename, int x, int y, int w, int h)
+{
+    return nwo_run_in_window_argv(filename, 0, 0, x, y, w, h, current_dir);
+}
+
+int nwo_run_app_window(const char* filename, int argc, const char* const* argv)
+{
+    uint16_t caller_dir;
+    const char* leaf;
+    int result;
+
+    if (filename == 0 || filename[0] == '\0')
+        return -1;
+
+    /* Without a framebuffer, use the normal runner, which restores the
+       caller's working directory before the program starts. */
+    if (!fb_is_available()) {
+        nwo_run_app(filename, argc, argv);
+        return 0;
+    }
+
+    caller_dir = current_dir;
+    leaf = nwo_enter_parent(filename);
+    result = nwo_run_in_window_argv(leaf, argc, argv,
+                                    140, 30, 1000, 590, caller_dir);
+    current_dir = caller_dir;
+    if (result < 0)
+        print_error("\nNWO program failed (window runner).\n");
     return result;
 }
 

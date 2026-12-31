@@ -3,7 +3,7 @@
 
 static const char* const nw_song_lines[] =
 {
-    "la la la",
+    "here is",
     "oh my kernel",
     "boot me up",
     "in the night",
@@ -17,12 +17,15 @@ static const char* const nw_song_lines[] =
     "hey, compiler",
     "no more panic",
     "free as memory",
-    "hallelujah",
+    "boy kiss",
     "round and round",
     "hold on",
     "my little system",
     "yeah yeah",
-    "last fish"
+    "last fish",
+    "then today",
+    "we gonna do this",
+    "together we"
 };
 
 /* frequencies in Hz: C major pentatonic, two octaves */

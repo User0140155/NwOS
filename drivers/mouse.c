@@ -1,3 +1,4 @@
+#include "../sys/kernel/desk/desk.h"
 #include "mouse.h"
 #include "touchpad.h"
 
@@ -27,7 +28,9 @@ static int mouse_max_y = 399;
 static int mouse_button_state = 0;
 static int mouse_cycle = 0;
 static int usb_button_state = 0;
-static unsigned char mouse_packet[3];
+static unsigned char mouse_packet[4];
+static int mouse_packet_len = 3;    /* 4 once the wheel is switched on */
+static int mouse_wheel;             /* notches, positive = away from you */
 
 static unsigned char ps2_inb(unsigned short port)
 {
@@ -83,6 +86,8 @@ static int mouse_read_ack(void)
 
 void mouse_set_bounds(int width, int height)
 {
+    if (desk_in_task())
+        return;
     if (width <= 0 || height <= 0)
         return;
 
@@ -192,6 +197,24 @@ void mouse_init(void)
     mouse_write(PS2_MOUSE_DEFAULTS);
     mouse_read_ack();
 
+    /* IntelliMouse knock: a wheel mouse changes its id to 3. */
+    extern int nwos_safe_mode;
+    if (!nwos_safe_mode)
+    {
+        static const unsigned char rates[3] = { 200, 100, 80 };
+        for (int i = 0; i < 3; i++)
+        {
+            mouse_write(0xF3);
+            mouse_read_ack();
+            mouse_write(rates[i]);
+            mouse_read_ack();
+        }
+        mouse_write(0xF2);
+        mouse_read_ack();
+        if (ps2_wait_output() && ps2_inb(PS2_DATA_PORT) >= 3)
+            mouse_packet_len = 4;
+    }
+
     mouse_write(PS2_MOUSE_ENABLE);
     mouse_read_ack();
 
@@ -201,6 +224,8 @@ void mouse_init(void)
 
     mouse_cycle = 0;
 }
+
+void mouse_add_wheel(int notches);
 
 void mouse_handle_byte(unsigned char byte)
 {
@@ -215,7 +240,7 @@ void mouse_handle_byte(unsigned char byte)
 
     mouse_packet[mouse_cycle++] = byte;
 
-    if (mouse_cycle < 3)
+    if (mouse_cycle < mouse_packet_len)
         return;
 
     mouse_cycle = 0;
@@ -245,6 +270,31 @@ void mouse_handle_byte(unsigned char byte)
         mouse_pos_y = mouse_max_y;
 
     mouse_button_state = mouse_packet[0] & 0x07;
+
+    if (mouse_packet_len == 4)
+    {
+        int z = mouse_packet[3] & 0x0F;
+        mouse_add_wheel(z >= 8 ? 16 - z : -z);
+    }
+}
+
+void mouse_add_wheel(int notches)
+{
+    mouse_wheel += notches;
+    if (mouse_wheel > 50) mouse_wheel = 50;
+    if (mouse_wheel < -50) mouse_wheel = -50;
+}
+
+/* Wheel movement since the last call. */
+int mouse_take_wheel(void)
+{
+    int value;
+
+    if (desk_in_task()) return desk_task_take_wheel();
+    mouse_poll();
+    value = mouse_wheel;
+    mouse_wheel = 0;
+    return value;
 }
 
 int mouse_poll(void)
@@ -268,18 +318,21 @@ int mouse_poll(void)
 
 int mouse_x(void)
 {
+    if (desk_in_task()) return desk_task_mouse_x();
     mouse_poll();
     return mouse_pos_x;
 }
 
 int mouse_y(void)
 {
+    if (desk_in_task()) return desk_task_mouse_y();
     mouse_poll();
     return mouse_pos_y;
 }
 
 int mouse_buttons(void)
 {
+    if (desk_in_task()) return desk_task_mouse_buttons();
     int buttons;
 
     mouse_poll();

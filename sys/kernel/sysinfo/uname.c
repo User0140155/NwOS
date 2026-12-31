@@ -17,5 +17,5 @@ void uname_o(void) {
 }
 
 void uname_a(void) {
-    print(OS_NAME " | " OS_VERSION_STR " | x86_64 CPU\n");
+    print(OS_PRODUCT " | " OS_VERSION_STR " | x86_64 CPU\n");
 }

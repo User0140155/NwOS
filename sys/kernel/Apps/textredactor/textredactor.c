@@ -29,7 +29,8 @@ void nwc_capture_end(void);
 #define WIDTH 80
 #endif
 #ifndef HEIGHT
-#define HEIGHT 60
+extern int term_rows;
+#define HEIGHT term_rows
 #endif
 #ifndef COLOR_LIGHT_GRAY
 #define COLOR_LIGHT_GRAY 7

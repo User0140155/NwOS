@@ -1,7 +1,7 @@
 #include "fb.h"
 #include "../../include/LogoNwOS.h"
-#include "../../include/kernelpanic.h"
+#include "recovery/recovery.h"
 
 void dead_boot(void) {
-    KPANIC_CRITICAL(DISK_DEATH, "Installed filesystem is corrupted or unreadable.");
+    recovery_screen("The installed system was deleted or damaged.");
 }

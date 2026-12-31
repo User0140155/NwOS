@@ -25,6 +25,10 @@ void startup_sound_start(void)
     int index;
     unsigned int size;
     unsigned char* wav;
+    extern int nwos_safe_mode;
+
+    if (nwos_safe_mode)
+        return;
 
     dir = fs_resolve_dir_path(path_dir);
 

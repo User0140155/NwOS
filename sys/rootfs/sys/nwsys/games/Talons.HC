@@ -23,7 +23,7 @@ U0 Frame()
     }
     else
         MusicStop();
-    Sleep(30);
+    Sleep(16);
 }
 
 U0 main()

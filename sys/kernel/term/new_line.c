@@ -2,6 +2,7 @@
 #define NWOS_INCLUDE_FONT_H
 #define NWOS_INCLUDE_UTF8_H
 #include "nwos_internal.h"
+#include "theme.h"
 
 static void term_draw_cell_transparent(int cx, int cy, uint32_t c, unsigned char color);
 
@@ -23,6 +24,36 @@ int cursor_col = 0;
 int view_offset = 0;
 
 int terminal_display_initialized = 0;
+int term_rows = 60;
+
+/* A new terminal window starts from a clean console. */
+void terminal_console_defaults(int rows)
+{
+    term_rows = rows;
+    fb_graphics_mode = 0;
+}
+
+/* A program's graphics window has its own screen; the text comes back after. */
+static uint32_t saved_lines[SCROLLBACK_LINES][WIDTH];
+static int saved_start, saved_count, saved_col, saved_view;
+
+void terminal_save_screen(void)
+{
+    for (int i = 0; i < SCROLLBACK_LINES; i++)
+        for (int x = 0; x < WIDTH; x++) saved_lines[i][x] = line_buffer[i][x];
+    saved_start = line_start; saved_count = line_count;
+    saved_col = cursor_col; saved_view = view_offset;
+}
+
+void terminal_restore_screen(void)
+{
+    for (int i = 0; i < SCROLLBACK_LINES; i++)
+        for (int x = 0; x < WIDTH; x++) line_buffer[i][x] = saved_lines[i][x];
+    line_start = saved_start; line_count = saved_count;
+    cursor_col = saved_col; view_offset = saved_view;
+    terminal_display_initialized = 1;
+    render_view();
+}
 void terminal_new_line(void)
 {
     int idx;
@@ -60,6 +91,13 @@ void term_draw_cell(int cx, int cy, uint32_t c, unsigned char color)
 
     if (w <= 0 || h <= 0) return;
 
+    if (c >= THEME_LOGO_FIRST && c <= THEME_LOGO_LAST)
+    {
+        theme_logo_draw_cell(cx * w / WIDTH, cy * h / HEIGHT,
+                             (cx + 1) * w / WIDTH, (cy + 1) * h / HEIGHT, c);
+        return;
+    }
+
     fb_draw_char_box(cx * w / WIDTH, cy * h / HEIGHT,
                      (cx + 1) * w / WIDTH, (cy + 1) * h / HEIGHT,
                      c, color);
@@ -71,6 +109,13 @@ static void term_draw_cell_transparent(int cx, int cy, uint32_t c, unsigned char
     int h = (int)fb_get_height();
 
     if (w <= 0 || h <= 0) return;
+
+    if (c >= THEME_LOGO_FIRST && c <= THEME_LOGO_LAST)
+    {
+        theme_logo_draw_cell(cx * w / WIDTH, cy * h / HEIGHT,
+                             (cx + 1) * w / WIDTH, (cy + 1) * h / HEIGHT, c);
+        return;
+    }
 
     fb_draw_char_box_transparent(cx * w / WIDTH, cy * h / HEIGHT,
                                  (cx + 1) * w / WIDTH, (cy + 1) * h / HEIGHT,

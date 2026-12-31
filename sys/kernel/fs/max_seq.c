@@ -68,6 +68,9 @@ static int fs_find_drive_with_fs(void)
 
         unsigned int seq = fs_drive_seq(i);
 
+        /* sequence 0 marks a data disk (backups), never a system */
+        if (seq == 0) continue;
+
         if (best < 0 || seq > best_seq)
         {
             best = i;

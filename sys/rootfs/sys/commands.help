@@ -50,3 +50,6 @@ link <file.set> [...] <file.nw> [...] -o <file.nwo>
 link <file.o> [...] -o <file.nwo|file.elf>
 listen <file>.wav 
 vibelisten <file>.wav
+Paint
+openAs <file.png|file.jpg> Paint
+NwEngine [file.obj]

@@ -25,6 +25,30 @@ static int dlg_len(const char* s)
     return n;
 }
 
+/* a late-90s box over whatever is on the screen */
+static void dlg_raised(int x, int y, int w, int h)
+{
+    fb_draw_rect(x, y, w, h, 0x00000000);
+    fb_draw_rect(x, y, w - 1, h - 1, 0x00FFFFFF);
+    fb_draw_rect(x + 1, y + 1, w - 2, h - 2, 0x00808080);
+    fb_draw_rect(x + 1, y + 1, w - 3, h - 3, 0x00DFDFDF);
+    fb_draw_rect(x + 2, y + 2, w - 4, h - 4, 0x00C0C0C0);
+}
+
+static void dlg_box(int x, int y, int w, int h, const char* title)
+{
+    dlg_raised(x, y, w, h);
+    fb_draw_rect(x + 3, y + 3, w - 6, 20, 0x00000080);
+    if (title) fb_draw_text(x + 9, y + 9, title, 0x00FFFFFF);
+}
+
+static void dlg_button(int x, int y, const char* label, int hot)
+{
+    dlg_raised(x, y, 88, 30);
+    if (hot) fb_draw_rect(x + 3, y + 3, 82, 24, 0x00D4D4D4);
+    fb_draw_text(x + (88 - dlg_len(label) * 8) / 2, y + 11, label, 0x00000000);
+}
+
 static void dlg_frame(const char* title, const char* message, const char* value,
                       int confirm, int yes_hot, int no_hot)
 {
@@ -34,28 +58,24 @@ static void dlg_frame(const char* title, const char* message, const char* value,
     int h = 180;
 
     graphics_begin();
-    fb_draw_wallpaper();
-    fb_draw_glass(0, 0, 1280, 720, 0, 0x000000, 110);
-    fb_draw_window(x, y, w, h, 0x002BA3E6, title);
+    dlg_box(x, y, w, h, title);
 
     if (message && message[0])
-        fb_draw_text(x + 22, y + 42, message, 0x001A3348);
+        fb_draw_text(x + 22, y + 42, message, 0x00000000);
 
     if (!confirm)
     {
-        fb_draw_rect(x + 20, y + 72, w - 40, 32, 0x00FFFFFF);
-        fb_draw_frame(x + 20, y + 72, w - 40, 32, 0x007FA9C4);
-        fb_draw_text(x + 28, y + 83, value ? value : "", 0x000E3A5C);
-        fb_draw_rect(x + 28 + dlg_len(value) * 8, y + 80, 7, 14, 0x002BA3E6);
-        fb_draw_text(x + 22, y + 128, ui_str(UI_DLG_OK), 0x004F7896);
+        fb_draw_rect(x + 20, y + 72, w - 40, 32, 0x00808080);
+        fb_draw_rect(x + 21, y + 73, w - 41, 31, 0x00FFFFFF);
+        fb_draw_text(x + 28, y + 83, value ? value : "", 0x00000000);
+        fb_draw_rect(x + 28 + dlg_len(value) * 8, y + 80, 2, 14, 0x00000000);
+        fb_draw_text(x + 22, y + 128, ui_str(UI_DLG_OK), 0x00404040);
     }
     else
     {
-        fb_draw_rect(x + 292, y + 116, 88, 30, yes_hot ? 0x009FD8F6 : 0x00D6E8F4);
-        fb_draw_text(x + 324, y + 126, ui_str(UI_DLG_YES), 0x000E3A5C);
-        fb_draw_rect(x + 392, y + 116, 88, 30, no_hot ? 0x009FD8F6 : 0x00D6E8F4);
-        fb_draw_text(x + 424, y + 126, ui_str(UI_DLG_NO), 0x000E3A5C);
-        fb_draw_text(x + 22, y + 128, ui_str(UI_DLG_YESNO), 0x004F7896);
+        dlg_button(x + 292, y + 116, ui_str(UI_DLG_YES), yes_hot);
+        dlg_button(x + 392, y + 116, ui_str(UI_DLG_NO), no_hot);
+        fb_draw_text(x + 22, y + 128, ui_str(UI_DLG_YESNO), 0x00404040);
     }
 
     fb_present();
@@ -161,12 +181,10 @@ static void dlg_info_frame(const char* title, const char* line1, const char* lin
     int h = 180;
 
     graphics_begin();
-    fb_draw_wallpaper();
-    fb_draw_glass(0, 0, 1280, 720, 0, 0x000000, 110);
-    fb_draw_window(x, y, w, h, 0x002BA3E6, title);
-    if (line1 && line1[0]) fb_draw_text(x + 22, y + 46, line1, 0x001A3348);
-    if (line2 && line2[0]) fb_draw_text(x + 22, y + 70, line2, 0x004F7896);
-    fb_draw_text(x + 22, y + 128, ui_str(UI_DLG_CLOSE), 0x004F7896);
+    dlg_box(x, y, w, h, title);
+    if (line1 && line1[0]) fb_draw_text(x + 22, y + 46, line1, 0x00000000);
+    if (line2 && line2[0]) fb_draw_text(x + 22, y + 70, line2, 0x00404040);
+    fb_draw_text(x + 22, y + 128, ui_str(UI_DLG_CLOSE), 0x00404040);
     fb_present();
     fb_draw_cursor(mouse_x(), mouse_y());
 }

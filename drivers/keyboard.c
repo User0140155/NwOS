@@ -1,3 +1,7 @@
+#ifndef KEYBOARD_UNIT_TEST
+#include "../sys/kernel/desk/desk.h"
+#include "../sys/kernel/video/gma_vga.h"
+#endif
 #include "keyboard.h"
 
 
@@ -422,6 +426,12 @@ static int apply_shortcuts(int key)
 }
 int keyboard_take_ctrl_c(void)
 {
+    if (desk_in_task()) return desk_task_ctrl_c();
+    if (desk_active())      /* the desktop forwards Ctrl+C to one window */
+    {
+        ctrl_c_pending = 0;
+        return 0;
+    }
     int pending = ctrl_c_pending;
     ctrl_c_pending = 0;
     return pending;
@@ -513,6 +523,8 @@ static void ps2_track(uint8_t code, int extended, int released)
 int keyboard_key_down(int key)
 {
     unsigned int usage = 0;
+
+    if (desk_in_task() && !desk_task_focused()) return 0;
 
     if (key >= 'A' && key <= 'Z') key += 'a' - 'A';
     if (key <= 0 || key > KEY_DELETE) return 0;
@@ -925,6 +937,7 @@ void cursor_service(void);
 int keyboard_pollkey(void) {
     int key;
     uint8_t event_modifiers=0;
+    if (desk_in_task()) return desk_task_pollkey();
     xhci_poll();
     {
         uint64_t flags=keyboard_irq_save();
@@ -946,6 +959,13 @@ int keyboard_pollkey(void) {
 #ifndef KEYBOARD_UNIT_TEST
     audio_player_service();
     cursor_service();
+    /* Ctrl+Alt+M: laptop panel -> both -> VGA only. Ctrl turns 'm' into 13. */
+    if ((key==13||key=='m'||key=='M') &&
+        (event_modifiers&(KEY_MOD_LCTRL|KEY_MOD_RCTRL)) &&
+        (event_modifiers&(KEY_MOD_LALT|KEY_MOD_RALT))) {
+        display_cycle();
+        return KEY_NONE;
+    }
     if (key != KEY_NONE && audio_player_handle_key(key, event_modifiers))
         return KEY_NONE;
     if ((key=='r'||key=='R') && (event_modifiers&(KEY_MOD_LALT|KEY_MOD_RALT)))
@@ -960,6 +980,7 @@ int keyboard_pollkey(void) {
    noticed even when the program never calls GetKey/PollKey. */
 void keyboard_poll_hw(void)
 {
+    if (desk_in_task()) { cursor_service(); return; }
     xhci_poll();
     {
         uint64_t flags=keyboard_irq_save();
@@ -997,7 +1018,7 @@ int keyboard_getkey(void)
 
 
 uint8_t keyboard_get_modifiers(void) { return modifiers_state; }
-uint8_t keyboard_get_last_event_modifiers(void) { return last_event_modifiers; }
+uint8_t keyboard_get_last_event_modifiers(void) { return desk_in_task() ? desk_task_modifiers() : last_event_modifiers; }
 int keyboard_ps2_seen(void) { return ps2_seen_data; }
 int keyboard_ps2_init_responded(void) { return ps2_init_responded; }
 

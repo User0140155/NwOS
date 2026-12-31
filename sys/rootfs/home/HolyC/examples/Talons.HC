@@ -19,7 +19,7 @@ U0 Frame()
         DrawHUD();
         Flush();
     }
-    Sleep(30);
+    Sleep(16);
 }
 
 U0 main()

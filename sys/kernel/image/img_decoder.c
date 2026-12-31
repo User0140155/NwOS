@@ -1,15 +1,22 @@
 #include "img_decoder.h"
+#include "../memory/pmm.h"
 
 void* memcpy(void* dst, const void* src, unsigned int n);
 void* memset(void* dst, int value, unsigned int n);
 
-#define NW_WORK_SIZE   (640u * 4u * 480u + 4096u)
-#define NW_COMP_SIZE   (256u * 1024u)
+/* Pictures up to 2048x2048 are read. The working memory (about 40 MB at
+ * that size) is taken only while one picture is being decoded. */
+#define NW_INPUT_MAX   2048u
+#define NW_INPUT_PIXELS (NW_INPUT_MAX * NW_INPUT_MAX)
+#define NW_WORK_SIZE   (NW_INPUT_MAX * 4u * NW_INPUT_MAX + 4096u)
+#define NW_COMP_SIZE   (4096u * 1024u)
+#define NW_PLANE_SIZE  (NW_INPUT_PIXELS)
 #define NW_MAX_CHANNELS 4u
 
-static unsigned char s_work[NW_WORK_SIZE];
-static unsigned char s_comp[NW_COMP_SIZE];
-static uint16_t s_full[NW_IMAGE_MAX_PIXELS];
+static unsigned char* s_work;
+static unsigned char* s_comp;
+static uint16_t* s_full;
+static unsigned char* s_planes;
 
 static unsigned short nw_rgb565(int r, int g, int b)
 {
@@ -442,7 +449,7 @@ static int nw_decode_png(const unsigned char* src, unsigned int size,
         }
         else if (kind[0] == 'I' && kind[1] == 'D' && kind[2] == 'A' && kind[3] == 'T')
         {
-            if (comp_size + length > sizeof(s_comp)) return -1;
+            if (comp_size + length > NW_COMP_SIZE) return -1;
             memcpy(s_comp + comp_size, data, length);
             comp_size += length;
         }
@@ -455,7 +462,7 @@ static int nw_decode_png(const unsigned char* src, unsigned int size,
     }
 
     if (w == 0 || h == 0 || depth != 8 || interlace != 0) return -1;
-    if (w > NW_IMAGE_MAX_WIDTH || h > NW_IMAGE_MAX_HEIGHT) return -1;
+    if (w > NW_INPUT_MAX || h > NW_INPUT_MAX) return -1;
     if (w * h > out_capacity) return -1;
 
     int channels;
@@ -471,10 +478,10 @@ static int nw_decode_png(const unsigned char* src, unsigned int size,
     unsigned int stride = w * (unsigned int)channels;
     unsigned int raw_size = (stride + 1) * h;
 
-    if (raw_size > sizeof(s_work)) return -1;
+    if (raw_size > NW_WORK_SIZE) return -1;
     /* PNG IDAT holds a zlib stream: 2 byte header + deflate + Adler-32. */
     if (comp_size < 6) return -1;
-    if (nw_inflate(s_comp + 2, comp_size - 6, s_work, sizeof(s_work), &raw_size) != 0) return -1;
+    if (nw_inflate(s_comp + 2, comp_size - 6, s_work, NW_WORK_SIZE, &raw_size) != 0) return -1;
     if (raw_size < (stride + 1) * h) return -1;
 
     for (unsigned int y = 0; y < h; y++)
@@ -732,7 +739,6 @@ static int nw_decode_jpeg(const unsigned char* src, unsigned int size,
                           unsigned int* width, unsigned int* height)
 {
     static unsigned char s_quant[4][64];
-    static unsigned char s_planes[3][NW_IMAGE_MAX_WIDTH * NW_IMAGE_MAX_HEIGHT];
     huffman_t dc_tables[4], ac_tables[4];
     jp_component_t comps[3];
     int ncomp = 0;
@@ -747,7 +753,7 @@ static int nw_decode_jpeg(const unsigned char* src, unsigned int size,
     if (size < 4 || src[0] != 0xFF || src[1] != 0xD8) return -1;
 
     memset(s_quant, 0, sizeof(s_quant));
-    memset(s_planes, 0, sizeof(s_planes));
+    memset(s_planes, 0, 3u * NW_PLANE_SIZE);
     memset(comps, 0, sizeof(comps));
     memset(&bs, 0, sizeof(bs));
 
@@ -808,7 +814,7 @@ static int nw_decode_jpeg(const unsigned char* src, unsigned int size,
             ncomp = seg[p++];
 
             if (precision != 8 || ncomp < 1 || ncomp > 3) return -1;
-            if (w == 0 || h == 0 || w > NW_IMAGE_MAX_WIDTH || h > NW_IMAGE_MAX_HEIGHT) return -1;
+            if (w == 0 || h == 0 || w > NW_INPUT_MAX || h > NW_INPUT_MAX) return -1;
             if (w * h > out_capacity) return -1;
             if (length - 2 < (unsigned int)(6 + ncomp * 3)) return -1;
 
@@ -819,7 +825,7 @@ static int nw_decode_jpeg(const unsigned char* src, unsigned int size,
                 comps[i].v = seg[p] & 0x0F;
                 p++;
                 comps[i].quant = seg[p++];
-                comps[i].plane = s_planes[i];
+                comps[i].plane = s_planes + (unsigned)i * NW_PLANE_SIZE;
 
                 if (comps[i].h < 1 || comps[i].h > 4 ||
                     comps[i].v < 1 || comps[i].v > 4 ||
@@ -1074,15 +1080,34 @@ int nw_image_decode(const unsigned char* src, unsigned int size,
     if (src == 0 || out == 0 || width == 0 || height == 0) return -1;
     if (size < 4 || out_capacity == 0) return -1;
 
-    if (src[0] == 137 && src[1] == 'P' && src[2] == 'N' && src[3] == 'G')
-        result = nw_decode_png(src, size, s_full, NW_IMAGE_MAX_PIXELS, &fw, &fh);
-    else if (src[0] == 0xFF && src[1] == 0xD8)
-        result = nw_decode_jpeg(src, size, s_full, NW_IMAGE_MAX_PIXELS, &fw, &fh);
-    else
-        return -1;
+    int png = src[0] == 137 && src[1] == 'P' && src[2] == 'N' && src[3] == 'G';
+    if (!png && !(src[0] == 0xFF && src[1] == 0xD8)) return -1;
 
-    if (result != 0 || fw == 0 || fh == 0) return -1;
-
-    nw_image_scale_out(s_full, fw, fh, out, out_capacity, width, height);
-    return 0;
+    const unsigned int bytes[4] = { NW_WORK_SIZE, NW_COMP_SIZE,
+                                    NW_INPUT_PIXELS * 2u, 3u * NW_PLANE_SIZE };
+    uintptr_t block[4] = { 0, 0, 0, 0 };
+    int ready = 1;
+    for (int i = 0; i < 4; i++)
+    {
+        block[i] = pmm_alloc_contiguous_pages((bytes[i] + 4095u) / 4096u, 1, 0);
+        if (!block[i]) ready = 0;
+    }
+    result = -1;
+    if (ready)
+    {
+        s_work = (unsigned char*)block[0];
+        s_comp = (unsigned char*)block[1];
+        s_full = (uint16_t*)block[2];
+        s_planes = (unsigned char*)block[3];
+        result = png
+            ? nw_decode_png(src, size, s_full, NW_INPUT_PIXELS, &fw, &fh)
+            : nw_decode_jpeg(src, size, s_full, NW_INPUT_PIXELS, &fw, &fh);
+        if (result == 0 && fw && fh)
+            nw_image_scale_out(s_full, fw, fh, out, out_capacity, width, height);
+        else
+            result = -1;
+    }
+    for (int i = 0; i < 4; i++)
+        if (block[i]) pmm_free_pages(block[i], (bytes[i] + 4095u) / 4096u);
+    return result;
 }

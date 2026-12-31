@@ -88,15 +88,15 @@ U0 DrawChrome(I64 tool, I64 color_idx, I64 size, I64 status)
     GrInt(274, 8, WHITE, color_idx);
     GrPrint(310, 8, WHITE, "  Size: ");
     GrInt(374, 8, WHITE, size);
-    GrPrint(12, 28, 0xBBBBBB, "1-9/0 color  B/L/R/O/E tool  [ ] size  C clear  P PNG  J JPG  Q quit");
+    GrPrint(12, 28, 0xBBBBBB, "1-9/0 color  B/L/R/O/E tool  [ ] size  C clear  P/J save as  Q quit");
     GrPrint(12, 40, 0x55FF99, status);
 
     GrRect(0, 482, 640, 40, 0x202830);
     for (I64 i = 0; i < 10; i++) {
         I64 px = 20 + i * 44;
-        GrRect(px, 490, 30, 22, PaletteColor(i));
         if (i == color_idx)
             GrRect(px - 2, 488, 34, 26, 0x3FA9C8);
+        GrRect(px, 490, 30, 22, PaletteColor(i));
     }
 }
 
@@ -105,20 +105,9 @@ U0 ClearCanvas(void)
     GrRect(CANVAS_X, CANVAS_Y, CANVAS_W, CANVAS_H, WHITE);
 }
 
-U0 BuildPath(I64 n, I64 ext)
+I64 HasImageExt(I64 s)
 {
-    I64 digit = "0";
-    n = n % 10;
-    if (n == 1) digit = "1";
-    else if (n == 2) digit = "2";
-    else if (n == 3) digit = "3";
-    else if (n == 4) digit = "4";
-    else if (n == 5) digit = "5";
-    else if (n == 6) digit = "6";
-    else if (n == 7) digit = "7";
-    else if (n == 8) digit = "8";
-    else if (n == 9) digit = "9";
-    return StrCat(StrCat("/home/user/paint", digit), ext);
+    return StrEnds(s, ".png") || StrEnds(s, ".jpg") || StrEnds(s, ".jpeg");
 }
 
 U0 main()
@@ -126,48 +115,75 @@ U0 main()
     I64 tool = 1;
     I64 color_idx = 1;
     I64 size = 4;
-    I64 save_num = 1;
     I64 down = 0;
     I64 prev_down = 0;
     I64 sx = 0, sy = 0, px = 0, py = 0;
-    I64 key;
-    I64 status = "Left mouse button: draw   Right mouse button: pick colour";
-    I64 path;
+    I64 key, dirty = 1;
+    I64 last_mx = -1, last_my = -1;
+    I64 status = "openAs image.png Paint | P/J: save to path/name";
+    I64 source_path = "";
+
+    MouseCursor(0);
 
     Cls();
     ClearCanvas();
+
+    if (ArgCount() > 0) {
+        source_path = ArgStr(0);
+        if (GrLoadImage(CANVAS_X, CANVAS_Y, CANVAS_W, CANVAS_H, source_path))
+            status = StrCat("Opened ", source_path);
+        else
+            status = StrCat("Cannot open ", source_path);
+    }
 
     while (1) {
         key = PollKey();
         if (key == 'q' || key == 'Q' || key == 255) break;
 
-        if (key >= '1' && key <= '9') color_idx = key - '1' + 1;
-        else if (key == '0') color_idx = 0;
-        else if (key == 'b' || key == 'B') tool = 1;
-        else if (key == 'l' || key == 'L') tool = 2;
-        else if (key == 'r' || key == 'R') tool = 3;
-        else if (key == 'o' || key == 'O') tool = 4;
-        else if (key == 'e' || key == 'E') tool = 5;
-        else if (key == '[') { size = size - 1; if (size < 1) size = 1; }
-        else if (key == ']') { size = size + 1; if (size > 32) size = 32; }
+        if (key >= '1' && key <= '9') { color_idx = key - '1' + 1; dirty = 1; }
+        else if (key == '0') { color_idx = 0; dirty = 1; }
+        else if (key == 'b' || key == 'B') { tool = 1; dirty = 1; }
+        else if (key == 'l' || key == 'L') { tool = 2; dirty = 1; }
+        else if (key == 'r' || key == 'R') { tool = 3; dirty = 1; }
+        else if (key == 'o' || key == 'O') { tool = 4; dirty = 1; }
+        else if (key == 'e' || key == 'E') { tool = 5; dirty = 1; }
+        else if (key == '[') { size = size - 1; if (size < 1) size = 1; dirty = 1; }
+        else if (key == ']') { size = size + 1; if (size > 32) size = 32; dirty = 1; }
         else if (key == 'c' || key == 'C') {
             ClearCanvas();
             status = "Canvas cleared";
-        } else if (key == 'p' || key == 'P') {
-            path = BuildPath(save_num, ".png");
-            if (GrSavePNG(CANVAS_X, CANVAS_Y, CANVAS_W, CANVAS_H, path)) {
-                status = "Saved PNG";
-                save_num = save_num + 1;
+            dirty = 1;
+        } else if (key == 'p' || key == 'P' || key == 'j' || key == 'J') {
+            I64 png = (key == 'p' || key == 'P');
+            I64 prompt = "PNG path/name: ";
+            I64 ext = ".png";
+            I64 input, save_path, ok;
+
+            if (!png) { prompt = "JPG path/name: "; ext = ".jpg"; }
+
+            input = GrInput(12, 18, 616, prompt);
+            dirty = 1;
+
+            if (StrLen(input) > 0) {
+                /* Explicit extension selects both the file extension and encoder. */
+                if (HasImageExt(input)) {
+                    if (StrEnds(input, ".jpg") || StrEnds(input, ".jpeg"))
+                        png = 0;
+                    else
+                        png = 1;
+                    ext = "";
+                }
+
+                save_path = input;
+                if (StrLen(ext) > 0) save_path = StrCat(input, ext);
+
+                if (png) ok = GrSavePNG(CANVAS_X, CANVAS_Y, CANVAS_W, CANVAS_H, save_path);
+                else ok = GrSaveJPG(CANVAS_X, CANVAS_Y, CANVAS_W, CANVAS_H, save_path);
+
+                if (ok) status = StrCat("Saved ", save_path);
+                else status = "Save failed";
             } else {
-                status = "PNG save failed";
-            }
-        } else if (key == 'j' || key == 'J') {
-            path = BuildPath(save_num, ".jpg");
-            if (GrSaveJPG(CANVAS_X, CANVAS_Y, CANVAS_W, CANVAS_H, path)) {
-                status = "Saved JPG";
-                save_num = save_num + 1;
-            } else {
-                status = "JPG save failed";
+                status = "Save cancelled";
             }
         }
 
@@ -183,12 +199,13 @@ U0 main()
             py = sy;
             if (my >= 490 && my <= 512 && mx >= 20 && mx < 460) {
                 I64 picked = (mx - 20) / 44;
-                if (picked >= 0 && picked <= 9) color_idx = picked;
+                if (picked >= 0 && picked <= 9) { color_idx = picked; dirty = 1; }
                 down = 0;
             } else if (tool == 1 || tool == 5) {
                 I64 c = PaletteColor(color_idx);
                 if (tool == 5) c = WHITE;
                 DrawDot(sx, sy, size, c);
+                dirty = 1;
             }
         } else if (down && prev_down) {
             I64 cx = ClampX(mx), cy = ClampY(my);
@@ -197,26 +214,37 @@ U0 main()
                 if (tool == 5) c = WHITE;
                 GrLine(px, py, cx, cy, c);
                 DrawDot(cx, cy, size, c);
+                dirty = 1;
             }
             px = cx;
             py = cy;
         } else if (!down && prev_down && (tool == 2 || tool == 3 || tool == 4)) {
             DrawShape(tool, sx, sy, ClampX(mx), ClampY(my), size, PaletteColor(color_idx));
+            dirty = 1;
         }
 
         /* Right button picks the colour under the pointer. */
         if (buttons & 2) {
             I64 picked = (mx - 20) / 44;
-            if (my >= 490 && my <= 512 && picked >= 0 && picked <= 9)
+            if (my >= 490 && my <= 512 && picked >= 0 && picked <= 9) {
                 color_idx = picked;
+                dirty = 1;
+            }
         }
 
         prev_down = down;
-        DrawChrome(tool, color_idx, size, status);
-        Flush();
-        Sleep(10);
+        if (dirty || mx != last_mx || my != last_my) {
+            if (dirty) {
+                DrawChrome(tool, color_idx, size, status);
+                dirty = 0;
+            }
+            GrCursor(mx, my);
+            Flush();
+            last_mx = mx;
+            last_my = my;
+        }
+        Sleep(5);
     }
 
     Cls();
 }
-main;

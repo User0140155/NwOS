@@ -6,9 +6,9 @@
 /* RGB565 value reserved for fully transparent pixels. */
 #define NW_IMAGE_TRANSPARENT 0x0001u
 
-/* Input pictures up to 640x480 are accepted (PNG and baseline JPEG). */
+/* Input pictures up to 640x640 are accepted (PNG and baseline JPEG). */
 #define NW_IMAGE_MAX_WIDTH  640u
-#define NW_IMAGE_MAX_HEIGHT 480u
+#define NW_IMAGE_MAX_HEIGHT 640u
 #define NW_IMAGE_MAX_PIXELS (NW_IMAGE_MAX_WIDTH * NW_IMAGE_MAX_HEIGHT)
 
 /*

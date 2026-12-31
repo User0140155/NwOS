@@ -70,13 +70,38 @@ U0 DrawPanel()
     GrPrint(step * 4 + 24, 14, WHITE, "SPEED");
     GrInt(step * 4 + 88, 14, YELLOW, SPEED);
 
-    GrPrint(24, 36, WHITE, "Up/Down: nose up/down    Left/Right: roll    A/D: turn flat    Esc: quit");
+    GrPrint(24, 36, WHITE, "Down: nose up   Up: nose down   Left/Right: roll");
+    GrPrint(step * 4 + 24, 36, YELLOW, "FOV");
+    GrInt(step * 4 + 64, 36, YELLOW, FOV);
     if (PZ / 16 < 110)
         GrPrint(step * 3 + 24, 36, YELLOW, "FISHING HEIGHT");
 }
 
+// TempleOS-style talons: the two transparent PNG legs drop into view
+// as the bird swoops down to snatch a fish.
+U0 DrawLegs()
+{
+    I64 alt = PZ / 16;
+    I64 h = GrHeight();
+    I64 size = LEG_SIZE * h / 480;
+    I64 cx = GrWidth() / 2;
+    I64 gap = size * 2 / 5;
+    I64 t;
+    I64 y;
+    if (alt >= LEG_ALT)
+        return;
+    t = (LEG_ALT - alt) * 100 / (LEG_ALT - 40);
+    if (t > 100)
+        t = 100;
+    y = (h + 10) + ((h - size + 16) - (h + 10)) * t / 100;
+
+    GrImage(LEG_LEFT,  cx - gap - size / 2, y, size, size);
+    GrImage(LEG_RIGHT, cx + gap - size / 2, y, size, size);
+}
+
 U0 DrawHUD()
 {
+    DrawLegs();
     DrawCursor();
     DrawPanel();
     DrawRadar();
@@ -126,9 +151,10 @@ U0 Title()
     Box();
     GrPrint(x - 24, y - 100, YELLOW, "TALONS");
     GrPrint(x - 170, y - 66, WHITE, "Catch 10 fish in the river");
-    GrPrint(x - 170, y - 44, WHITE, "Arrows: pitch and roll    A/D: turn flat");
-    GrPrint(x - 170, y - 22, WHITE, "Swoop low (altitude < 110) over a fish");
-    GrPrint(x - 170, y, WHITE, "Trees are soft, hills are not!");
+    GrPrint(x - 170, y - 44, WHITE, "Down: nose up, Up: nose down    A/D: turn flat");
+    GrPrint(x - 170, y - 22, YELLOW, "FOV: [ ] adjust from 60 to 120 degrees");
+    GrPrint(x - 170, y + 2, WHITE, "Swoop low (altitude < 110) over a fish");
+    GrPrint(x - 170, y + 24, WHITE, "Trees are soft, hills are not!");
 }
 
 U0 EndScreen()

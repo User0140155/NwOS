@@ -1,63 +1,27 @@
 #include <nwc.h>
 
+// ============================================================
+//  NwGUI: the desktop of NwOS 2, in a late-90s style
+// ============================================================
+
+// colour schemes of the title bars
 1A accent(1A t) {
-    if (t == 1) return 0x004CB52C;
-    if (t == 2) return 0x008F6BE0;
-    if (t == 3) return 0x00F29A2E;
-    return 0x002BA3E6;
+    if (t == 1) return 0x001A5F3C;
+    if (t == 2) return 0x004B1D6B;
+    if (t == 3) return 0x00800000;
+    return 0x00000080;
 }
 
 1A accent_lt(1A t) {
-    if (t == 1) return 0x00B4EE8A;
-    if (t == 2) return 0x00D0BAFF;
-    if (t == 3) return 0x00FFDDA0;
-    return 0x008FDBFF;
-}
-
-1A accent_dim(1A t) {
-    if (t == 1) return 0x002A6E1A;
-    if (t == 2) return 0x004F33A0;
-    if (t == 3) return 0x00A5560C;
-    return 0x0014689E;
-}
-
-1A tone_top(1A k) {
-    if (k == 1) return 0x009BE46A;
-    if (k == 2) return 0x00C4A8FF;
-    if (k == 3) return 0x00FFD07A;
-    if (k == 4) return 0x00FFFFFF;
-    if (k == 5) return 0x00FF9A84;
-    if (k == 6) return 0x004A6C86;
-    return 0x007FD6FF;
-}
-
-1A tone_bot(1A k) {
-    if (k == 1) return 0x003E9E26;
-    if (k == 2) return 0x007A52D0;
-    if (k == 3) return 0x00E6841C;
-    if (k == 4) return 0x00C4D9E8;
-    if (k == 5) return 0x00D0301C;
-    if (k == 6) return 0x000E2233;
-    return 0x001C93DC;
-}
-
-1A tone_bd(1A k) {
-    if (k == 1) return 0x002A6E1A;
-    if (k == 2) return 0x004F33A0;
-    if (k == 3) return 0x00A5560C;
-    if (k == 4) return 0x007C9DB5;
-    if (k == 5) return 0x008C1A0E;
-    if (k == 6) return 0x0006121C;
-    return 0x0014689E;
+    if (t == 1) return 0x0057A87E;
+    if (t == 2) return 0x009B6BC0;
+    if (t == 3) return 0x00D06040;
+    return 0x001084D0;
 }
 
 1A inside(1A mx, 1A my, 1A x, 1A y, 1A w, 1A h) {
-    if (mx >= x && mx <= x + w && my >= y && my <= y + h) return 1;
+    if (mx >= x && mx < x + w && my >= y && my < y + h) return 1;
     return 0;
-}
-
-1A close_hit(1A mx, 1A my, 1A x, 1A y, 1A w) {
-    return inside(mx, my, x + w - 38, y + 8, 26, 22);
 }
 
 1A clampi(1A v, 1A lo, 1A hi) {
@@ -66,26 +30,67 @@
     return v;
 }
 
-// text with a soft drop shadow (for text on glass)
-0A tx(1A x, 1A y, 1A c, str s) {
+0A bold(1A x, 1A y, 1A c, str s) {
     str s2 = s;
-    nw::text(x + 1, y + 1, 0x00083352, s2);
     nw::text(x, y, c, s2);
+    nw::text(x + 1, y, c, s2);
 }
 
-// glossy button: k = tone (0-3 accent themes, 4 silver, 5 red, 6 dark glass)
-0A gbtn(1A x, 1A y, 1A w, 1A h, 1A k, 1A hot) {
-    nw::rgrad(x, y, w, h, 7, tone_bd(k), tone_bd(k));
-    nw::rgrad(x + 1, y + 1, w - 2, h - 2, 6, tone_top(k), tone_bot(k));
-    nw::glass(x + 2, y + 2, w - 4, (h - 4) / 2, 5, 0x00FFFFFF, 105);
-    if (hot == 1) nw::glass(x + 1, y + 1, w - 2, h - 2, 6, 0x00FFFFFF, 55);
+// raised 3D edge: buttons, windows, menus
+0A raised(1A x, 1A y, 1A w, 1A h) {
+    nw::rect(x, y, w, h, 0x00000000);
+    nw::rect(x, y, w - 1, h - 1, 0x00FFFFFF);
+    nw::rect(x + 1, y + 1, w - 2, h - 2, 0x00808080);
+    nw::rect(x + 1, y + 1, w - 3, h - 3, 0x00DFDFDF);
+    nw::rect(x + 2, y + 2, w - 4, h - 4, 0x00C0C0C0);
 }
 
-// translucent dark-blue glass panel (desktop widgets, bars)
-0A gpanel(1A x, 1A y, 1A w, 1A h, 1A r) {
-    nw::glass(x - 1, y - 1, w + 2, h + 2, r + 1, 0x00FFFFFF, 95);
-    nw::glass(x, y, w, h, r, 0x000A3A63, 150);
-    nw::glass(x + 2, y + 2, w - 4, h / 2 - 2, r - 1, 0x00FFFFFF, 55);
+// pressed in: a held button
+0A pressed(1A x, 1A y, 1A w, 1A h) {
+    nw::rect(x, y, w, h, 0x00FFFFFF);
+    nw::rect(x, y, w - 1, h - 1, 0x00000000);
+    nw::rect(x + 1, y + 1, w - 2, h - 2, 0x00DFDFDF);
+    nw::rect(x + 1, y + 1, w - 3, h - 3, 0x00808080);
+    nw::rect(x + 2, y + 2, w - 4, h - 4, 0x00C0C0C0);
+}
+
+// sunken field with its own background colour
+0A sunken(1A x, 1A y, 1A w, 1A h, 1A c) {
+    nw::rect(x, y, w, h, 0x00FFFFFF);
+    nw::rect(x, y, w - 1, h - 1, 0x00808080);
+    nw::rect(x + 1, y + 1, w - 2, h - 2, 0x00DFDFDF);
+    nw::rect(x + 1, y + 1, w - 3, h - 3, 0x00000000);
+    nw::rect(x + 2, y + 2, w - 4, h - 4, c);
+}
+
+0A button(1A x, 1A y, 1A w, 1A h, 1A down) {
+    if (down == 1) pressed(x, y, w, h);
+    else raised(x, y, w, h);
+}
+
+// left-to-right gradient of a title bar
+0A hgrad(1A x, 1A y, 1A w, 1A h, 1A a, 1A b) {
+    1A i = 0;
+    1A x0 = 0;
+    1A x1 = 0;
+    1A r = 0;
+    1A g = 0;
+    1A bl = 0;
+    1A ar = a / 65536;
+    1A ag = a / 256 - (a / 65536) * 256;
+    1A ab = a - (a / 256) * 256;
+    1A br = b / 65536;
+    1A bg = b / 256 - (b / 65536) * 256;
+    1A bb = b - (b / 256) * 256;
+    while (i < 32) {
+        x0 = x + w * i / 32;
+        x1 = x + w * (i + 1) / 32;
+        r = ar + (br - ar) * i / 31;
+        g = ag + (bg - ag) * i / 31;
+        bl = ab + (bb - ab) * i / 31;
+        nw::rect(x0, y, x1 - x0, h, r * 65536 + g * 256 + bl);
+        i = i + 1;
+    }
 }
 
 0A clock_small(1A x, 1A y, 1A c) {
@@ -106,71 +111,365 @@
     }
 }
 
-// glossy app icons
-0A icon(1A k, 1A x, 1A y, 1A s, 1A c) {
+// a short 2-pixel diagonal, dir 1 = down-right, -1 = up-right
+0A diag(1A x, 1A y, 1A n, 1A dir, 1A u, 1A c) {
+    1A i = 0;
+    while (i < n) {
+        nw::rect(x + i * u, y + i * u * dir, u * 2, u, c);
+        i = i + 1;
+    }
+}
+
+// pixel icons, s = 16 or 32
+// 0 prompt 1 folder 2 notepad 3 calculator 4 settings 5 monitor
+// 6 game 7 program 8 computer 9 3D engine 10 paint 11 shut down
+0A icon(1A k, 1A x, 1A y, 1A s) {
+    1A u = s / 16;
     if (k == 0) {
-        nw::rgrad(x, y, s, s, 5, 0x004B6A82, 0x000B1B28);
-        nw::text(x + s / 4, y + s / 3 + 3, 0x007CFFB0, ">_");
+        nw::rect(x, y + u * 2, u * 16, u * 12, 0x00C0C0C0);
+        nw::rect(x, y + u * 2, u * 16, u * 2, 0x00000080);
+        nw::rect(x + u, y + u * 4, u * 14, u * 9, 0x00000000);
+        nw::rect(x + u * 3, y + u * 6, u, u, 0x00C0C0C0);
+        nw::rect(x + u * 4, y + u * 7, u, u, 0x00C0C0C0);
+        nw::rect(x + u * 3, y + u * 8, u, u, 0x00C0C0C0);
+        nw::rect(x + u * 7, y + u * 9, u * 4, u, 0x00FFFFFF);
     }
     if (k == 1) {
-        nw::rgrad(x, y + s / 5, s / 2, s / 4, 3, 0x00E9B84A, 0x00D79A22);
-        nw::rgrad(x, y + s / 3, s, s * 2 / 3, 4, 0x00FFE9A0, 0x00F0B030);
+        nw::rect(x + u, y + u * 2, u * 6, u * 2, 0x00808000);
+        nw::rect(x + u, y + u * 4, u * 14, u * 10, 0x00808000);
+        nw::rect(x + u * 2, y + u * 5, u * 12, u * 8, 0x00FFFF80);
+        nw::rect(x + u * 2, y + u * 6, u * 12, u * 7, 0x00E8D070);
     }
     if (k == 2) {
-        nw::rgrad(x + s / 5, y, s * 3 / 5, s, 3, 0x00FFFFFF, 0x00B9D0E0);
-        nw::rect(x + s / 3, y + s / 3, s / 3, 2, c);
-        nw::rect(x + s / 3, y + s / 2, s / 3, 2, c);
-        nw::rect(x + s / 3, y + s * 2 / 3, s / 4, 2, c);
+        nw::rect(x + u * 3, y + u, u * 11, u * 14, 0x00000000);
+        nw::rect(x + u * 4, y + u * 2, u * 9, u * 12, 0x00FFFFFF);
+        nw::rect(x + u * 3, y + u, u * 11, u * 2, 0x00008080);
+        nw::rect(x + u * 5, y + u * 5, u * 7, u, 0x00000080);
+        nw::rect(x + u * 5, y + u * 8, u * 7, u, 0x00000080);
+        nw::rect(x + u * 5, y + u * 11, u * 5, u, 0x00000080);
     }
     if (k == 3) {
-        nw::rgrad(x, y, s, s, 5, 0x00EAF4FB, 0x009DBFD6);
-        nw::rgrad(x + s / 6, y + s / 6, s * 2 / 3, s / 4, 2, 0x00355B78, 0x00163048);
-        nw::rgrad(x + s / 6, y + s / 2, s * 2 / 3, s / 4, 2, 0x00FFFFFF, c);
+        nw::rect(x + u * 3, y + u, u * 11, u * 14, 0x00000000);
+        nw::rect(x + u * 4, y + u * 2, u * 9, u * 12, 0x00C0C0C0);
+        nw::rect(x + u * 5, y + u * 3, u * 7, u * 3, 0x0080FF80);
+        nw::rect(x + u * 5, y + u * 8, u * 2, u * 2, 0x00000080);
+        nw::rect(x + u * 8, y + u * 8, u * 2, u * 2, 0x00000080);
+        nw::rect(x + u * 11, y + u * 8, u, u * 2, 0x00800000);
+        nw::rect(x + u * 5, y + u * 11, u * 2, u * 2, 0x00000080);
+        nw::rect(x + u * 8, y + u * 11, u * 2, u * 2, 0x00000080);
+        nw::rect(x + u * 11, y + u * 11, u, u * 2, 0x00800000);
     }
     if (k == 4) {
-        nw::rgrad(x, y, s, s, 5, 0x00FFFFFF, 0x00CFE2EF);
-        nw::rect(x + 3, y + s / 3, s - 6, 2, 0x008FB0C8);
-        nw::rect(x + 3, y + s * 2 / 3, s - 6, 2, 0x008FB0C8);
-        nw::orb(x + s / 3, y + s / 3 + 1, 4, c);
-        nw::orb(x + s * 2 / 3, y + s * 2 / 3 + 1, 4, c);
+        nw::rect(x + u, y + u * 3, u * 14, u * 11, 0x00808080);
+        nw::rect(x + u * 2, y + u * 4, u * 12, u * 9, 0x00C0C0C0);
+        nw::rect(x + u * 3, y + u * 6, u * 10, u, 0x00000000);
+        nw::rect(x + u * 3, y + u * 10, u * 10, u, 0x00000000);
+        nw::rect(x + u * 5, y + u * 5, u * 2, u * 3, 0x000000FF);
+        nw::rect(x + u * 9, y + u * 9, u * 2, u * 3, 0x00FF0000);
     }
     if (k == 5) {
-        nw::rgrad(x, y, s, s, 5, 0x002D4A60, 0x000C1B27);
-        nw::rgrad(x + s / 5, y + s / 2, s / 5, s / 3, 1, 0x00C9F0FF, c);
-        nw::rgrad(x + s * 3 / 5, y + s / 4, s / 5, s * 7 / 12, 1, 0x00C9F0FF, c);
+        nw::rect(x + u, y + u * 2, u * 14, u * 11, 0x00808080);
+        nw::rect(x + u * 2, y + u * 3, u * 12, u * 9, 0x00000000);
+        nw::rect(x + u * 3, y + u * 9, u * 2, u * 2, 0x0000FF00);
+        nw::rect(x + u * 6, y + u * 6, u * 2, u * 5, 0x0000FF00);
+        nw::rect(x + u * 9, y + u * 8, u * 2, u * 3, 0x0000FF00);
+        nw::rect(x + u * 12, y + u * 4, u, u * 7, 0x0000FF00);
+        nw::rect(x + u * 5, y + u * 13, u * 6, u * 2, 0x00C0C0C0);
     }
-    nw::glass(x + 1, y + 1, s - 2, s / 2 - 1, 4, 0x00FFFFFF, 60);
+    if (k == 6) {
+        nw::rect(x + u, y + u * 5, u * 14, u * 7, 0x00404040);
+        nw::rect(x + u * 2, y + u * 6, u * 12, u * 5, 0x00808080);
+        nw::rect(x + u * 3, y + u * 8, u * 4, u, 0x00000000);
+        nw::rect(x + u * 4, y + u * 7, u * 2, u * 3, 0x00000000);
+        nw::rect(x + u * 10, y + u * 7, u * 2, u * 2, 0x00FF0000);
+        nw::rect(x + u * 12, y + u * 9, u * 2, u * 2, 0x00FFFF00);
+    }
+    if (k == 7) {
+        nw::rect(x + u, y + u * 2, u * 14, u * 12, 0x00808080);
+        nw::rect(x + u * 2, y + u * 3, u * 12, u * 10, 0x00FFFFFF);
+        nw::rect(x + u * 2, y + u * 3, u * 12, u * 3, 0x00000080);
+        nw::rect(x + u * 4, y + u * 8, u * 8, u, 0x00808080);
+        nw::rect(x + u * 4, y + u * 10, u * 6, u, 0x00808080);
+    }
+    if (k == 8) {
+        nw::rect(x + u * 2, y + u, u * 12, u * 10, 0x00C0C0C0);
+        nw::rect(x + u * 3, y + u * 2, u * 10, u * 8, 0x00000000);
+        nw::rect(x + u * 4, y + u * 3, u * 8, u * 6, 0x000000A0);
+        nw::rect(x + u * 5, y + u * 11, u * 6, u, 0x00808080);
+        nw::rect(x + u, y + u * 12, u * 14, u * 3, 0x00C0C0C0);
+        nw::rect(x + u * 10, y + u * 13, u * 3, u, 0x00000000);
+    }
+    if (k == 9) {
+        diag(x + u * 2, y + u * 5, 4, -1, u, 0x00FFFFFF);
+        nw::rect(x + u * 2, y + u * 6, u * 8, u * 8, 0x000080FF);
+        nw::rect(x + u * 10, y + u * 3, u * 4, u * 8, 0x00004080);
+        nw::rect(x + u * 5, y + u * 3, u * 8, u * 3, 0x0080C0FF);
+    }
+    if (k == 10) {
+        nw::rect(x + u * 2, y + u * 3, u * 11, u * 10, 0x00C08040);
+        nw::rect(x + u * 4, y + u * 5, u * 2, u * 2, 0x00FF0000);
+        nw::rect(x + u * 7, y + u * 4, u * 2, u * 2, 0x0000A000);
+        nw::rect(x + u * 9, y + u * 7, u * 2, u * 2, 0x000000FF);
+        nw::rect(x + u * 5, y + u * 9, u * 2, u * 2, 0x00FFFF00);
+        diag(x + u * 8, y + u * 14, 7, -1, u, 0x00000000);
+    }
+    if (k == 11) {
+        nw::rect(x + u * 2, y + u * 3, u * 12, u * 10, 0x00800000);
+        nw::rect(x + u * 3, y + u * 4, u * 10, u * 8, 0x00E04040);
+        nw::rect(x + u * 7, y + u * 2, u * 2, u * 7, 0x00FFFFFF);
+    }
+    if (k >= 12) icon2(k, x, y, u);
 }
 
-
-// sky, clouds, meadow hills and floating bubbles
-0A backdrop() {
-    nw::gradient(0, 0, 1280, 300, 0x002A96E0, 0x007ACBF5);
-    nw::gradient(0, 300, 1280, 220, 0x007ACBF5, 0x00CDEFFF);
-    nw::gradient(0, 520, 1280, 200, 0x00CDEFFF, 0x00E9F9FF);
-    nw::ellipse(760, -300, 1000, 560, 0x00FFFFFF, 0x00D8F2FF, 70);
-    nw::ellipse(150, 78, 200, 56, 0x00FFFFFF, 0x00E4F4FF, 170);
-    nw::ellipse(960, 128, 190, 50, 0x00FFFFFF, 0x00E4F4FF, 150);
-    nw::ellipse(-500, 478, 1500, 900, 0x00B2E88A, 0x0080CC5E, 255);
-    nw::ellipse(420, 520, 1700, 980, 0x0088D856, 0x0050B03A, 255);
-    nw::ellipse(-700, 610, 1700, 900, 0x0068C640, 0x00379A2A, 255);
-    nw::ellipse(640, 650, 1400, 800, 0x0056B83A, 0x002A8A24, 255);
-    nw::bubble(140, 420, 38, 210);
-    nw::bubble(262, 520, 20, 200);
-    nw::bubble(980, 380, 54, 200);
+// 12 media player, 13 photo
+0A icon2(1A k, 1A x, 1A y, 1A u) {
+    if (k == 12) {
+        nw::rect(x + u, y + u, u * 14, u * 14, 0x00000000);
+        nw::rect(x + u * 2, y + u * 2, u * 12, u * 12, 0x00303060);
+        nw::rect(x + u * 5, y + u * 4, u * 2, u * 8, 0x0000E000);
+        nw::rect(x + u * 7, y + u * 5, u * 2, u * 6, 0x0000E000);
+        nw::rect(x + u * 9, y + u * 6, u * 2, u * 4, 0x0000E000);
+        nw::rect(x + u * 11, y + u * 7, u, u * 2, 0x0000E000);
+    }
+    if (k == 13) {
+        nw::rect(x + u, y + u * 2, u * 14, u * 12, 0x00FFFFFF);
+        nw::rect(x + u * 2, y + u * 3, u * 12, u * 10, 0x0060B0F0);
+        nw::rect(x + u * 3, y + u * 4, u * 3, u * 3, 0x00FFE040);
+        nw::rect(x + u * 2, y + u * 10, u * 12, u * 3, 0x0030A030);
+        nw::rect(x + u * 7, y + u * 8, u * 4, u * 2, 0x0030A030);
+        nw::rect(x + u * 8, y + u * 7, u * 2, u, 0x0030A030);
+    }
 }
 
+// the NwOS sword, or the furry picture after `Switch-theme furry`
+0A logo(1A x, 1A y, 1A size) {
+    nw::shi(104, (x + 4096) * 65536 + y + 4096);
+    nw::shi(119, size);
+}
+
+// ---------- tray: volume ----------
+0A speaker(1A x, 1A y, 1A v) {
+    nw::rect(x, y + 4, 3, 5, 0x00000000);
+    nw::rect(x + 3, y + 2, 2, 9, 0x00000000);
+    nw::rect(x + 5, y, 2, 13, 0x00000000);
+    if (v == 0) {
+        diag(x + 9, y + 3, 6, 1, 1, 0x00C00000);
+        diag(x + 9, y + 8, 6, -1, 1, 0x00C00000);
+    } else {
+        nw::rect(x + 9, y + 4, 1, 5, 0x00000000);
+        if (v > 33) nw::rect(x + 11, y + 2, 1, 9, 0x00000000);
+        if (v > 66) nw::rect(x + 13, y, 1, 13, 0x00000000);
+    }
+}
+
+0A volume_draw() {
+    1A v = nw::shi(115, 0);
+    1A ty = 532 + (100 - v) * 108 / 100;
+    raised(1084, 500, 96, 192);
+    nw::text(1108, 509, 0x00000000, "Volume");
+    sunken(1130, 532, 5, 116, 0x00000000);
+    // tick marks
+    nw::rect(1148, 536, 8, 1, 0x00808080);
+    nw::rect(1148, 590, 6, 1, 0x00808080);
+    nw::rect(1148, 644, 8, 1, 0x00808080);
+    raised(1119, ty, 27, 10);
+    nw::number(1094, 586, 0x00000000, v);
+    sunken(1096, 668, 13, 13, 0x00FFFFFF);
+    if (v == 0) {
+        diag(1099, 671, 7, 1, 1, 0x00000000);
+        diag(1099, 677, 7, -1, 1, 0x00000000);
+    }
+    nw::text(1116, 671, 0x00000000, "Mute");
+}
+
+// ---------- tray: network ----------
+0A network_draw() {
+    1A ready = nw::shi(172, 0);
+    1A link = nw::shi(171, 0);
+    str adapter = nw::shs(114, 0);
+    str driver = nw::shs(113, 0);
+    raised(870, 452, 408, 240);
+    hgrad(873, 455, 402, 20, 0x00000080, 0x001084D0);
+    bold(882, 461, 0x00FFFFFF, "Network");
+    if (link == 1) {
+        bold(888, 492, 0x00008000, "Ethernet link active");
+        nw::text(888, 518, 0x00000000, "A wired carrier is detected; check IP access in net.");
+    } else if (ready == 1) {
+        bold(888, 492, 0x00A04000, "Adapter detected, no link");
+        nw::text(888, 518, 0x00000000, "Connect an Ethernet cable or check the adapter.");
+    } else {
+        bold(888, 492, 0x00A00000, "No active network connection");
+        nw::text(888, 518, 0x00000000, "No supported network link was detected.");
+    }
+    nw::text(888, 550, 0x00000000, "Adapter:");
+    nw::text(952, 550, 0x00000000, adapter);
+    nw::text(888, 575, 0x00000000, "Driver:");
+    nw::text(952, 575, 0x00000000, driver);
+    nw::text(888, 606, 0x00404040, "Wi-Fi scan/join and DHCP are not implemented yet.");
+    button(886, 650, 112, 26, 0);
+    nw::text(910, 659, 0x00000000, "Refresh");
+    button(1008, 650, 126, 26, 0);
+    nw::text(1030, 659, 0x00000000, "Network details");
+}
+
+// ---------- tray: calendar ----------
+1A month_days(1A y, 1A m) {
+    if (m == 4 || m == 6 || m == 9 || m == 11) return 30;
+    if (m != 2) return 31;
+    if (y - (y / 400) * 400 == 0) return 29;
+    if (y - (y / 100) * 100 == 0) return 28;
+    if (y - (y / 4) * 4 == 0) return 29;
+    return 28;
+}
+
+// 0 = Monday
+1A first_weekday(1A y, 1A m) {
+    1A t = 0;
+    1A v = 0;
+    if (m == 2 || m == 6) t = 3;
+    if (m == 3 || m == 11) t = 2;
+    if (m == 4 || m == 7) t = 5;
+    if (m == 8) t = 1;
+    if (m == 9) t = 4;
+    if (m == 10) t = 6;
+    if (m == 12) t = 4;
+    if (m < 3) y = y - 1;
+    v = y + y / 4 - y / 100 + y / 400 + t + 1;
+    v = v - (v / 7) * 7;
+    v = v + 6;
+    return v - (v / 7) * 7;
+}
+
+0A month_name(1A x, 1A y, 1A m) {
+    if (m == 1) bold(x, y, 0x00000000, "January");
+    if (m == 2) bold(x, y, 0x00000000, "February");
+    if (m == 3) bold(x, y, 0x00000000, "March");
+    if (m == 4) bold(x, y, 0x00000000, "April");
+    if (m == 5) bold(x, y, 0x00000000, "May");
+    if (m == 6) bold(x, y, 0x00000000, "June");
+    if (m == 7) bold(x, y, 0x00000000, "July");
+    if (m == 8) bold(x, y, 0x00000000, "August");
+    if (m == 9) bold(x, y, 0x00000000, "September");
+    if (m == 10) bold(x, y, 0x00000000, "October");
+    if (m == 11) bold(x, y, 0x00000000, "November");
+    if (m == 12) bold(x, y, 0x00000000, "December");
+}
+
+0A cal_button(1A x, 1A y, str label) {
+    str l2 = label;
+    button(x, y, 22, 20, 0);
+    nw::text(x + 7, y + 6, 0x00000000, l2);
+}
+
+// the month shown is months since year 0: year * 12 + month - 1
+0A calendar_draw(1A shown) {
+    1A y = shown / 12;
+    1A m = shown - y * 12 + 1;
+    1A today = nw::shi(118, 0);
+    1A ty = today / 10000;
+    1A tm = today / 100 - ty * 100;
+    1A td = today - (today / 100) * 100;
+    1A first = first_weekday(y, m);
+    1A n = month_days(y, m);
+    1A d = 1;
+    1A cell = 0;
+    1A cx = 0;
+    1A cy = 0;
+    1A c = 0;
+    raised(1030, 442, 248, 250);
+    cal_button(1036, 448, "<<");
+    cal_button(1060, 448, "<");
+    cal_button(1224, 448, ">>");
+    cal_button(1200, 448, ">");
+    month_name(1090, 454, m);
+    nw::number(1164, 454, 0x00000000, y);
+    sunken(1035, 473, 238, 188, 0x00FFFFFF);
+    nw::rect(1037, 475, 234, 16, 0x00000080);
+    nw::text(1045, 480, 0x00FFFFFF, "Mo");
+    nw::text(1078, 480, 0x00FFFFFF, "Tu");
+    nw::text(1111, 480, 0x00FFFFFF, "We");
+    nw::text(1144, 480, 0x00FFFFFF, "Th");
+    nw::text(1177, 480, 0x00FFFFFF, "Fr");
+    nw::text(1210, 480, 0x00FFFFFF, "Sa");
+    nw::text(1243, 480, 0x00FFFFFF, "Su");
+    while (d <= n) {
+        cell = first + d - 1;
+        cx = 1037 + (cell - (cell / 7) * 7) * 33;
+        cy = 494 + (cell / 7) * 27;
+        c = 0x00000000;
+        if (cell - (cell / 7) * 7 >= 5) c = 0x00A00000;
+        if (d == td && m == tm && y == ty) {
+            nw::rect(cx + 4, cy + 3, 26, 20, 0x00000080);
+            c = 0x00FFFFFF;
+        }
+        if (d < 10) nw::number(cx + 13, cy + 9, c, d);
+        else nw::number(cx + 9, cy + 9, c, d);
+        d = d + 1;
+    }
+    nw::text(1044, 672, 0x00000000, "Today:");
+    nw::number(1100, 672, 0x00000000, td);
+    nw::text(1116, 672, 0x00000000, ".");
+    nw::number(1124, 672, 0x00000000, tm);
+    nw::text(1140, 672, 0x00000000, ".");
+    nw::number(1148, 672, 0x00000000, ty);
+    clock_small(1224, 672, 0x00000000);
+}
+
+// ---------- disks ----------
+0A drive_icon(1A x, 1A y) {
+    nw::rect(x, y + 8, 40, 20, 0x00404040);
+    nw::rect(x + 1, y + 9, 38, 18, 0x00C0C0C0);
+    nw::rect(x + 3, y + 11, 34, 2, 0x00FFFFFF);
+    nw::rect(x + 4, y + 20, 20, 2, 0x00808080);
+    nw::rect(x + 31, y + 20, 4, 3, 0x0000C000);
+}
+
+0A disks_draw(1A theme, 1A x, 1A y, 1A w, 1A h, 1A n, 1A notice) {
+    1A i = 0;
+    1A yy = 0;
+    1A pct = 0;
+    1A bw = 0;
+    1A fill = 0;
+    1A c = 0;
+    bold(x + 24, y + 42, 0x00000000, "Disks");
+    button(x + w - 124, y + 34, 100, 24, 0);
+    nw::text(x + w - 102, y + 42, 0x00000000, "Refresh");
+    sunken(x + 16, y + 64, w - 32, h - 76, 0x00FFFFFF);
+    bw = w - 360;
+    if (bw > 420) bw = 420;
+    while (i < n) {
+        yy = y + 72 + i * 68;
+        if (yy + 62 <= y + h - 12) {
+            drive_icon(x + 30, yy + 6);
+            bold(x + 84, yy + 4, 0x00000000, nw::shs(102, i));
+            nw::text(x + 84, yy + 50, 0x00808080, nw::shs(104, i));
+            pct = nw::shi(122, i);
+            sunken(x + 84, yy + 18, bw, 18, 0x00E8E8E8);
+            if (pct >= 0) {
+                fill = (bw - 4) * pct / 100;
+                if (pct > 0 && fill < 3) fill = 3;
+                c = accent_lt(theme);
+                if (pct >= 90) c = 0x00D02020;
+                nw::rect(x + 86, yy + 20, fill, 14, c);
+                nw::number(x + 94 + bw, yy + 23, 0x00000000, pct);
+                fill = x + 104 + bw;
+                if (pct >= 10) fill = fill + 8;
+                if (pct >= 100) fill = fill + 8;
+                nw::text(fill, yy + 23, 0x00000000, "% used");
+            }
+            nw::text(x + 84, yy + 39, 0x00000000, nw::shs(103, i));
+        }
+        i = i + 1;
+    }
+    if (n == 0) nw::text(x + 40, y + 90, 0x00808080, "No disks found.");
+    if (notice == 2) nw::text(x + 110, y + 42, 0x00800000, "Only the disk the system runs from opens here.");
+}
 
 // ---------- window geometry tables ----------
 // f: 0 x, 1 y, 2 width, 3 height
 1A dflt(1A id, 1A f) {
     1A v = 0;
-    if (id == 0) {
-        if (f == 0) v = 100;
-        if (f == 1) v = 70;
-        if (f == 2) v = 1080;
-        if (f == 3) v = 560;
-    }
+    1A s = (id - 6) / 2;
     if (id == 1) {
         if (f == 0) v = 120;
         if (f == 1) v = 66;
@@ -201,27 +500,77 @@
         if (f == 2) v = 780;
         if (f == 3) v = 500;
     }
+    if (id >= 6) {
+        if (id - (id / 2) * 2 == 0) {
+            // text window: 640x480 inside
+            if (f == 0) v = 120 + s * 28;
+            if (f == 1) v = 30 + s * 24;
+            if (f == 2) v = 648;
+            if (f == 3) v = 508;
+        } else {
+            // graphics window: 960x540 inside
+            if (f == 0) v = 264 + s * 8;
+            if (f == 1) v = 50 + s * 8;
+            if (f == 2) v = 968;
+            if (f == 3) v = 568;
+        }
+    }
     return v;
 }
 
 // f: 0 minimum width, 1 minimum height
 1A minsz(1A id, 1A f) {
     1A v = 0;
-    if (id == 0) { if (f == 0) v = 420; else v = 260; }
     if (id == 1) { if (f == 0) v = 560; else v = 340; }
     if (id == 2) { if (f == 0) v = 380; else v = 240; }
     if (id == 3) { if (f == 0) v = 300; else v = 420; }
     if (id == 4) { if (f == 0) v = 620; else v = 420; }
     if (id == 5) { if (f == 0) v = 520; else v = 340; }
+    if (id >= 6) { if (f == 0) v = 328; else v = 208; }
     return v;
 }
 
-1A trows(1A h) {
-    return (h - 120) / 14;
+// The picture area of a program window (id >= 6), fitted keeping the shape.
+// wx..wh is the window, md its mode; f: 0 x, 1 y, 2 w, 3 h
+1A crect(1A id, 1A wx, 1A wy, 1A ww, 1A wh, 1A md, 1A f) {
+    1A sw = 640;
+    1A sh = 480;
+    1A ax = wx + 4;
+    1A ay = wy + 24;
+    1A aw = ww - 8;
+    1A ah = wh - 28;
+    1A cw = 0;
+    1A ch = 0;
+    if (id - (id / 2) * 2 == 1) {
+        sw = 1280;
+        sh = 720;
+    }
+    if (md == 3) {
+        ax = 0;
+        ay = 0;
+        aw = 1280;
+        ah = 720;
+    }
+    cw = aw;
+    ch = aw * sh / sw;
+    if (ch > ah) {
+        ch = ah;
+        cw = ah * sw / sh;
+    }
+    if (f == 0) return ax + (aw - cw) / 2;
+    if (f == 1) return ay + (ah - ch) / 2;
+    if (f == 2) return cw;
+    return ch;
 }
 
-1A tcols(1A w) {
-    return (w - 68) / 8;
+0A blit_window(1A id, 1A wx, 1A wy, 1A ww, 1A wh, 1A md, 1A op) {
+    1A cx = crect(id, wx, wy, ww, wh, md, 0);
+    1A cy = crect(id, wx, wy, ww, wh, md, 1);
+    1A cw = crect(id, wx, wy, ww, wh, md, 2);
+    1A ch = crect(id, wx, wy, ww, wh, md, 3);
+    nw::shi(104, (cx + 4096) * 65536 + cy + 4096);
+    nw::shi(105, cw * 65536 + ch);
+    nw::shi(op, id - 6);
 }
 
 1A card_w(1A w) {
@@ -271,246 +620,255 @@
 }
 
 // ---------- window chrome ----------
-// k: 0 normal, 2 maximized, 3 fullscreen
-0A chrome(1A theme, 1A x, 1A y, 1A w, 1A h, str title, 1A act, 1A k) {
-    str t2 = title;
-    1A mx = nw::mouse_x();
-    1A my = nw::mouse_y();
-    1A c = accent(theme);
-    1A bx = 0;
-    1A by = y + 8;
-    1A gx = 0;
-    1A gy = 0;
-    if (act == 0) c = 0x0090AEC2;
-    if (k == 0) {
-        nw::glass(x + 1, y + 7, w + 4, h + 9, 14, 0x0006223B, 30);
-        nw::glass(x - 1, y - 1, w + 2, h + 2, 11, 0x00FFFFFF, 200);
-        nw::glass(x, y, w, h, 10, c, 215);
-        nw::glass(x + 1, y + 1, w - 2, 20, 9, 0x00FFFFFF, 115);
-    } else {
-        nw::gradient(x, y, w, h, c, c);
-        nw::glass(x, y, w, 22, 0, 0x00FFFFFF, 110);
-    }
-    call tx(x + 18, y + 15, 0x00FFFFFF, t2);
-    nw::rgrad(x + 7, y + 37, w - 14, h - 44, 5, 0x005C97BE, 0x005C97BE);
-    nw::rgrad(x + 8, y + 38, w - 16, h - 46, 4, 0x00FBFEFF, 0x00E4F3FC);
+1A app_icon(1A id, str title) {
+    if (id == 1) return 1;
+    if (id == 2) return 2;
+    if (id == 3) return 3;
+    if (id == 4) return 4;
+    if (id == 5) return 5;
+    if (id - (id / 2) * 2 == 0) return 0;
+    return 7;
+}
 
-    // fullscreen
-    bx = x + w - 128;
-    call gbtn(bx, by, 26, 22, 6, inside(mx, my, bx, by, 26, 22));
-    gx = bx + 7;
-    gy = by + 6;
-    nw::rect(gx, gy, 4, 1, 0x00FFFFFF);
-    nw::rect(gx, gy, 1, 4, 0x00FFFFFF);
-    nw::rect(gx + 8, gy, 4, 1, 0x00FFFFFF);
-    nw::rect(gx + 11, gy, 1, 4, 0x00FFFFFF);
-    nw::rect(gx, gy + 9, 4, 1, 0x00FFFFFF);
-    nw::rect(gx, gy + 6, 1, 4, 0x00FFFFFF);
-    nw::rect(gx + 8, gy + 9, 4, 1, 0x00FFFFFF);
-    nw::rect(gx + 11, gy + 6, 1, 4, 0x00FFFFFF);
+// k: 0 normal, 2 maximized
+0A chrome(1A theme, 1A x, 1A y, 1A w, 1A h, str title, 1A act, 1A k, 1A id) {
+    str t2 = title;
+    1A bx = 0;
+    1A by = y + 6;
+    raised(x, y, w, h);
+    if (act == 1) hgrad(x + 3, y + 3, w - 6, 20, accent(theme), accent_lt(theme));
+    else hgrad(x + 3, y + 3, w - 6, 20, 0x00808080, 0x00B5B5B5);
+    icon(app_icon(id, t2), x + 6, y + 5, 16);
+    bold(x + 27, y + 9, 0x00FFFFFF, t2);
+
     // minimize
-    bx = x + w - 98;
-    call gbtn(bx, by, 26, 22, 6, inside(mx, my, bx, by, 26, 22));
-    nw::rect(bx + 8, by + 13, 10, 2, 0x00FFFFFF);
+    bx = x + w - 57;
+    raised(bx, by, 16, 14);
+    nw::rect(bx + 4, by + 9, 6, 2, 0x00000000);
     // maximize / restore
-    bx = x + w - 68;
-    call gbtn(bx, by, 26, 22, 6, inside(mx, my, bx, by, 26, 22));
+    bx = x + w - 41;
+    raised(bx, by, 16, 14);
     if (k == 2) {
-        nw::rect(bx + 10, by + 5, 8, 2, 0x00FFFFFF);
-        nw::rect(bx + 16, by + 5, 2, 7, 0x00FFFFFF);
-        nw::rect(bx + 8, by + 9, 8, 2, 0x00FFFFFF);
-        nw::rect(bx + 8, by + 9, 2, 6, 0x00FFFFFF);
-        nw::rect(bx + 14, by + 9, 2, 6, 0x00FFFFFF);
-        nw::rect(bx + 8, by + 13, 8, 2, 0x00FFFFFF);
+        nw::rect(bx + 5, by + 2, 6, 6, 0x00000000);
+        nw::rect(bx + 6, by + 4, 4, 3, 0x00C0C0C0);
+        nw::rect(bx + 3, by + 5, 6, 6, 0x00000000);
+        nw::rect(bx + 4, by + 7, 4, 3, 0x00C0C0C0);
     } else {
-        nw::rect(bx + 8, by + 6, 10, 2, 0x00FFFFFF);
-        nw::rect(bx + 8, by + 6, 2, 10, 0x00FFFFFF);
-        nw::rect(bx + 16, by + 6, 2, 10, 0x00FFFFFF);
-        nw::rect(bx + 8, by + 14, 10, 2, 0x00FFFFFF);
+        nw::rect(bx + 3, by + 2, 9, 9, 0x00000000);
+        nw::rect(bx + 4, by + 4, 7, 6, 0x00C0C0C0);
     }
     // close
-    bx = x + w - 38;
-    call gbtn(bx, by, 26, 22, 5, inside(mx, my, bx, by, 26, 22));
-    call tx(bx + 9, by + 7, 0x00FFFFFF, "X");
+    bx = x + w - 22;
+    raised(bx, by, 16, 14);
+    diag(bx + 4, by + 3, 7, 1, 1, 0x00000000);
+    diag(bx + 4, by + 9, 7, -1, 1, 0x00000000);
 }
 
 // ---------- desktop ----------
-0A dicon(1A k, 1A x, 1A y, 1A lw, 1A c, str label) {
-    str l2 = label;
-    if (inside(nw::mouse_x(), nw::mouse_y(), x - 8, y - 6, 76, 84) == 1) {
-        nw::glass(x - 8, y - 6, 76, 84, 8, 0x00FFFFFF, 70);
-        nw::rect(x - 8, y - 6, 76, 1, 0x00D8F2FF);
+// The icons live in the kernel (sys/kernel/desk/desktop.c): the programs and
+// whatever is in ~/Desktop, each where the user dragged it.
+0A dicon(1A i, 1A x, 1A y, 1A hot) {
+    1A lw = nw::shi(149, i);
+    icon(nw::shi(131, i) / 16777216, x + 16, y, 32);
+    if (hot == 1) nw::rect(x + 32 - lw * 4 - 2, y + 37, lw * 8 + 4, 12, 0x00000080);
+    nw::text(x + 32 - lw * 4, y + 39, 0x00FFFFFF, nw::shs(110, i));
+}
+
+// position of icon i: f 0 = x, 1 = y
+1A dpos(1A i, 1A f) {
+    1A v = nw::shi(131, i);
+    v = v - (v / 16777216) * 16777216;
+    if (f == 0) return v / 4096;
+    return v - (v / 4096) * 4096;
+}
+
+// the icon under the pointer, -1 = none
+1A desk_hit(1A mx, 1A my) {
+    1A n = nw::shi(130, 0);
+    1A i = n - 1;
+    while (i >= 0) {
+        if (inside(mx, my, dpos(i, 0), dpos(i, 1) - 4, 64, 56) == 1) return i;
+        i = i - 1;
     }
-    call icon(k, x + 8, y, 40, c);
-    call tx(x + 28 - lw * 4, y + 50, 0x00FFFFFF, l2);
+    return -1;
 }
 
-0A desk(1A theme) {
-    1A c = accent(theme);
-    1A mx = nw::mouse_x();
-    1A my = nw::mouse_y();
-    call backdrop();
-    nw::wallpaper();
-    call dicon(0, 24, 24, 4, c, "Term");
-    call dicon(1, 24, 112, 5, c, "Files");
-    call dicon(2, 24, 200, 4, c, "Edit");
-    call dicon(3, 24, 288, 4, c, "Calc");
-    call dicon(4, 24, 376, 8, c, "Settings");
-    call dicon(5, 24, 464, 7, c, "Monitor");
-    call tx(1010, 630, 0x00FFFFFF, "NwGUI 2");
-    call tx(1010, 650, 0x00D0ECFF, "NwOS 2.4.0");
-}
-
-// ---------- taskbar (Windows 7 style) ----------
-// ts holds 2 bits per app: 0 closed, 1 open, 2 active, 3 minimized
-0A taskbar(1A theme, 1A ts, 1A menu) {
-    1A mx = nw::mouse_x();
-    1A my = nw::mouse_y();
-    1A c = accent(theme);
+// `held` follows the pointer at (hx, hy)
+0A desk(1A held, 1A hx, 1A hy) {
+    1A n = nw::shi(130, 0);
     1A i = 0;
-    1A p = 1;
-    1A st = 0;
-    1A bx = 0;
     1A hot = 0;
-    nw::gradient(0, 680, 1280, 40, 0x002A5F8C, 0x000B2540);
-    nw::glass(0, 680, 1280, 18, 0, 0x00FFFFFF, 52);
-    nw::rect(0, 680, 1280, 1, 0x00A6DCFA);
-    nw::rect(0, 719, 1280, 1, 0x00051018);
-
-    // tray
-    nw::glass(1010, 685, 246, 30, 8, 0x00FFFFFF, 26);
-    nw::text(1026, 696, 0x00B7E3FF, "CPU");
-    nw::number(1058, 696, 0x00FFFFFF, nw::cpu_load());
-    nw::text(1096, 696, 0x00B7E3FF, "RAM");
-    nw::number(1128, 696, 0x00FFFFFF, nw::ram_mb());
-    call clock_small(1196, 696, 0x00FFFFFF);
-    // show desktop sliver
-    if (inside(mx, my, 1262, 680, 18, 40) == 1) nw::glass(1262, 682, 18, 36, 0, 0x00FFFFFF, 90);
-    else nw::glass(1262, 682, 18, 36, 0, 0x00FFFFFF, 34);
-    nw::rect(1262, 682, 1, 36, 0x00A6DCFA);
-
-    // applications
-    while (i < 2) {
-        st = (ts / p) - ((ts / p) / 4) * 4;
-        p = p * 4;
-        bx = 76 + i * 52;
-        hot = inside(mx, my, bx, 683, 48, 36);
-        if (st == 2) {
-            nw::glass(bx, 683, 48, 36, 7, 0x00FFFFFF, 105);
-            nw::glass(bx + 2, 685, 44, 14, 5, 0x00FFFFFF, 60);
-        } else if (st == 1) {
-            nw::glass(bx, 683, 48, 36, 7, 0x00FFFFFF, 55);
-        } else if (st == 3) {
-            nw::glass(bx, 683, 48, 36, 7, 0x00FFFFFF, 28);
+    nw::rect(0, 0, 1280, 720, 0x00008080);
+    logo(1188, 596, 64);
+    nw::text(1196, 668, 0x00FFFFFF, "NwOS 2");
+    while (i < n) {
+        if (i != held) {
+            hot = inside(nw::mouse_x(), nw::mouse_y(), dpos(i, 0), dpos(i, 1) - 4, 64, 56);
+            dicon(i, dpos(i, 0), dpos(i, 1), hot);
         }
-        if (hot == 1) nw::glass(bx, 683, 48, 36, 7, 0x00FFFFFF, 55);
-        call icon(i, bx + 11, 688, 26, c);
-        if (st > 0) nw::glass(bx + 8, 715, 32, 4, 1, 0x00BFEFFF, 220);
         i = i + 1;
     }
-
-    // start orb
-    if (menu == 1) nw::glass(5, 680, 58, 40, 14, 0x00FFFFFF, 80);
-    else if (inside(mx, my, 5, 680, 58, 40) == 1) nw::glass(5, 680, 58, 40, 14, 0x00FFFFFF, 46);
-    nw::orb(34, 699, 20, 0x0040C040);
-    nw::glass(22, 682, 24, 14, 7, 0x00FFFFFF, 120);
-    call tx(30, 694, 0x00FFFFFF, "N");
+    if (held >= 0 && held < n) dicon(held, hx, hy, 1);
 }
 
-0A mrow(1A k, 1A x, 1A y, 1A c, str label) {
+// ---------- taskbar ----------
+0A task_button(1A bx, 1A bw, 1A id, str title, 1A down) {
+    str t2 = title;
+    button(bx, 696, bw, 21, down);
+    icon(app_icon(id, t2), bx + 4, 698, 16);
+    if (bw >= 80) nw::text(bx + 23, 703, 0x00000000, t2);
+}
+
+1A pin_icon(1A kind) {
+    if (kind == 1) return 1;
+    if (kind == 2) return 0;
+    if (kind == 3) return 5;
+    if (kind == 4) return 4;
+    if (kind == 5) return 2;
+    if (kind == 6) return 3;
+    return 7;
+}
+
+0A task_pin_button(1A bx, 1A kind, 1A active, 1A down) {
+    button(bx, 696, 40, 21, down);
+    icon(pin_icon(kind), bx + 12, 698, 16);
+    if (active == 1) nw::rect(bx + 4, 714, 32, 2, 0x00000080);
+}
+
+0A network_mark(1A x, 1A y, 1A connected) {
+    nw::rect(x + 1, y + 1, 17, 12, 0x00000000);
+    nw::rect(x + 3, y + 3, 13, 8, 0x00C0C0C0);
+    nw::rect(x + 8, y + 13, 3, 2, 0x00000000);
+    nw::rect(x + 5, y + 15, 9, 1, 0x00000000);
+    if (connected == 1) nw::rect(x + 13, y + 9, 3, 3, 0x00008000);
+    else nw::rect(x + 13, y + 9, 3, 3, 0x00C00000);
+}
+
+0A taskbar_base(1A menu) {
+    nw::rect(0, 692, 1280, 28, 0x00C0C0C0);
+    nw::rect(0, 693, 1280, 1, 0x00FFFFFF);
+    button(3, 696, 62, 21, menu);
+    logo(6, 698, 16);
+    bold(24, 703, 0x00000000, "Start");
+    // tray
+    sunken(1120, 696, 157, 21, 0x00C0C0C0);
+    speaker(1127, 700, nw::shi(115, 0));
+    network_mark(1160, 699, nw::shi(171, 0));
+    clock_small(1232, 703, 0x00000000);
+}
+
+// ---------- start menu ----------
+// rows: 0 Games, 1 Programs, 2 MS-DOS, 3 Files, 4 Notepad, 5 Calculator,
+// 6 NwEngine, 7 Settings, 8 Monitor, 9 Exit, 10 Restart, 11 Shut down
+1A mrow_y(1A i) {
+    1A y = 322 + i * 30;
+    if (i >= 2) y = y + 8;
+    if (i >= 9) y = y + 8;
+    return y;
+}
+
+0A mrow(1A i, 1A k, 1A hot, 1A arrow, str label) {
     str l2 = label;
-    if (inside(nw::mouse_x(), nw::mouse_y(), x, y, 216, 42) == 1) {
-        nw::rgrad(x, y, 216, 42, 6, 0x00E8F8FF, 0x009FD8F6);
+    1A y = mrow_y(i);
+    1A c = 0x00000000;
+    if (hot == 1) {
+        nw::rect(29, y, 195, 30, 0x00000080);
+        c = 0x00FFFFFF;
     }
-    call icon(k, x + 8, y + 7, 28, c);
-    nw::text(x + 50, y + 17, 0x000E3A5C, l2);
-}
-
-0A mlink(1A x, 1A y, str label) {
-    str l2 = label;
-    if (inside(nw::mouse_x(), nw::mouse_y(), x, y, 128, 34) == 1) {
-        nw::glass(x, y, 128, 34, 6, 0x00FFFFFF, 80);
+    icon(k, 34, y + 7, 16);
+    nw::text(58, y + 11, c, l2);
+    if (arrow == 1) {
+        nw::rect(212, y + 10, 2, 9, c);
+        nw::rect(214, y + 12, 2, 5, c);
+        nw::rect(216, y + 14, 1, 1, c);
     }
-    call tx(x + 12, y + 13, 0x00FFFFFF, l2);
 }
 
-0A startmenu(1A theme) {
-    1A c = accent(theme);
-    1A mx = nw::mouse_x();
-    1A my = nw::mouse_y();
-    nw::glass(2, 228, 388, 452, 14, 0x0006223B, 40);
-    nw::glass(5, 231, 382, 446, 12, 0x00FFFFFF, 205);
-    nw::glass(6, 232, 380, 444, 11, c, 228);
-    nw::glass(7, 233, 378, 22, 10, 0x00FFFFFF, 90);
-    call tx(20, 240, 0x00FFFFFF, "NwGUI 2");
-    nw::rgrad(13, 257, 226, 336, 6, 0x005C97BE, 0x005C97BE);
-    nw::rgrad(14, 258, 224, 334, 5, 0x00FBFEFF, 0x00E4F3FC);
-    call mrow(0, 18, 266, c, "NwOS Terminal");
-    call mrow(1, 18, 312, c, "File Manager");
-    call mrow(2, 18, 358, c, "Text Editor");
-    call mrow(3, 18, 404, c, "Calculator");
-    call mrow(4, 18, 450, c, "Settings");
-    call mrow(5, 18, 496, c, "System Monitor");
-    nw::orb(274, 282, 16, c);
-    call tx(298, 277, 0x00FFFFFF, "user");
-    nw::rect(250, 308, 128, 1, 0x00B7E3FF);
-    call mlink(250, 316, "Computer");
-    call mlink(250, 356, "Home");
-    call mlink(250, 396, "Control Panel");
-    call mlink(250, 436, "Task Manager");
-    call gbtn(16, 616, 100, 34, 4, inside(mx, my, 16, 616, 100, 34));
-    nw::text(40, 629, 0x000E3A5C, "Restart");
-    call gbtn(124, 616, 100, 34, 4, inside(mx, my, 124, 616, 100, 34));
-    nw::text(150, 629, 0x000E3A5C, "Log out");
-    call gbtn(250, 616, 128, 34, 5, inside(mx, my, 250, 616, 128, 34));
-    call tx(276, 629, 0x00FFFFFF, "Shut down");
-}
-
-// ---------- terminal ----------
-0A term_draw(1A theme, 1A x, 1A y, 1A w, 1A h, 1A sc) {
-    1A c = accent_lt(theme);
-    1A px = x + 14;
-    1A py = y + 42;
-    1A pw = w - 28;
-    1A ph = h - 104;
-    1A rows = trows(h);
-    1A cols = tcols(w);
-    1A n = nw::shi(0, 0);
-    1A first = 0;
+1A menu_hit(1A mx, 1A my) {
     1A i = 0;
-    1A idx = 0;
-    1A mxs = 0;
-    1A tl = ph - 12;
-    1A th = 0;
-    1A tp = 0;
-    nw::term_view(x, y, w, h, sc);
-    nw::rgrad(px - 1, py - 1, pw + 2, ph + 2, 7, 0x002F6C94, 0x002F6C94);
-    nw::rgrad(px, py, pw, ph, 6, 0x00123049, 0x00061622);
-    nw::glass(px + 1, py + 1, pw - 2, 20, 5, 0x00FFFFFF, 18);
-    first = n - rows - sc;
-    if (first < 0) first = 0;
-    i = 0;
-    while (i < rows) {
-        idx = first + i;
-        if (idx < n) nw::text(px + 12, py + 8 + i * 14, nw::shi(1, idx), nw::shs(5, idx + cols * 4096));
+    while (i < 12) {
+        if (inside(mx, my, 29, mrow_y(i), 195, 30) == 1) return i;
         i = i + 1;
     }
-    mxs = n - rows;
-    nw::rgrad(px + pw - 16, py + 6, 10, tl, 4, 0x00071826, 0x00071826);
-    if (mxs > 0) {
-        th = tl * rows / n;
-        if (th < 24) th = 24;
-        tp = (tl - th) * (mxs - sc) / mxs;
-        nw::rgrad(px + pw - 16, py + 6 + tp, 10, th, 4, accent_lt(theme), accent(theme));
-        nw::glass(px + pw - 15, py + 7 + tp, 8, th / 2, 3, 0x00FFFFFF, 80);
-    } else {
-        nw::rgrad(px + pw - 16, py + 6, 10, tl, 4, 0x00183A56, 0x00183A56);
+    return -1;
+}
+
+// the folder that flies out of the Start menu: top edge
+1A sub_y(1A cat) {
+    1A n = nw::shi(111, cat);
+    1A y = mrow_y(cat);
+    if (y + n * 22 + 8 > 692) y = 692 - n * 22 - 8;
+    if (y < 0) y = 0;
+    return y;
+}
+
+1A sub_hit(1A mx, 1A my, 1A cat) {
+    1A n = 0;
+    1A y = 0;
+    if (cat < 0) return -1;
+    n = nw::shi(111, cat);
+    y = sub_y(cat) + 4;
+    if (mx < 228 || mx >= 428 || my < y || my >= y + n * 22) return -1;
+    return (my - y) / 22;
+}
+
+0A submenu(1A cat) {
+    1A n = nw::shi(111, cat);
+    1A y = sub_y(cat);
+    1A hit = sub_hit(nw::mouse_x(), nw::mouse_y(), cat);
+    1A i = 0;
+    1A c = 0;
+    1A k = 7;
+    if (cat == 0) k = 6;
+    raised(225, y, 206, n * 22 + 8);
+    while (i < n) {
+        c = 0x00000000;
+        if (i == hit) {
+            nw::rect(228, y + 4 + i * 22, 200, 22, 0x00000080);
+            c = 0x00FFFFFF;
+        }
+        icon(k, 232, y + 7 + i * 22, 16);
+        nw::text(254, y + 11 + i * 22, c, nw::shs(101, cat * 1000 + i));
+        i = i + 1;
     }
-    nw::rgrad(px - 1, y + h - 53, pw + 2, 34, 7, 0x002F6C94, 0x002F6C94);
-    nw::rgrad(px, y + h - 52, pw, 32, 6, 0x00123049, 0x00061622);
-    nw::text(px + 12, y + h - 42, c, "user@nwos$");
-    nw::text(px + 100, y + h - 42, 0x00FFFFFF, nw::shs(1, 0));
-    nw::rect(px + 100 + nw::shi(19, 0) * 8, y + h - 44, 7, 12, c);
+}
+
+0A startmenu(1A theme, 1A sub) {
+    1A hot = menu_hit(nw::mouse_x(), nw::mouse_y());
+    1A top = mrow_y(0) - 4;
+    1A i = 0;
+    1A h = 0;
+    raised(2, top, 226, 694 - top);
+    nw::gradient(5, top + 3, 23, 688 - top, accent_lt(theme), accent(theme));
+    bold(12, 586, 0x00FFFFFF, "N");
+    bold(12, 600, 0x00FFFFFF, "w");
+    bold(12, 614, 0x00FFFFFF, "O");
+    bold(12, 628, 0x00FFFFFF, "S");
+    bold(12, 648, 0x00C0C0C0, "2");
+    logo(7, 666, 19);
+    while (i < 12) {
+        h = 0;
+        if (hot == i) h = 1;
+        if (hot == -1 && sub == i) h = 1;
+        if (i == 0) mrow(0, 1, h, 1, "Games");
+        if (i == 1) mrow(1, 1, h, 1, "Programs");
+        if (i == 2) mrow(2, 0, h, 0, "NwOS Prompt");
+        if (i == 3) mrow(3, 8, h, 0, "Computer");
+        if (i == 4) mrow(4, 2, h, 0, "Notepad");
+        if (i == 5) mrow(5, 3, h, 0, "Calculator");
+        if (i == 6) mrow(6, 9, h, 0, "NwEngine 3D");
+        if (i == 7) mrow(7, 4, h, 0, "Settings");
+        if (i == 8) mrow(8, 5, h, 0, "Task Manager");
+        if (i == 9) mrow(9, 0, h, 0, "Log Out");
+        if (i == 10) mrow(10, 7, h, 0, "Restart");
+        if (i == 11) mrow(11, 11, h, 0, "Shut down");
+        i = i + 1;
+    }
+    nw::rect(33, mrow_y(2) - 5, 188, 1, 0x00808080);
+    nw::rect(33, mrow_y(2) - 4, 188, 1, 0x00FFFFFF);
+    nw::rect(33, mrow_y(9) - 5, 188, 1, 0x00808080);
+    nw::rect(33, mrow_y(9) - 4, 188, 1, 0x00FFFFFF);
+    if (sub >= 0) submenu(sub);
 }
 
 // ---------- calculator ----------
@@ -519,14 +877,14 @@
     1A row = i / 4;
     1A lx = bx + bw / 2 - 4;
     1A ly = by + bh / 2 - 4;
-    if (col < 3 && row < 3) nw::number(lx, ly, 0x000E3A5C, (2 - row) * 3 + col + 1);
-    if (i == 13) nw::number(lx, ly, 0x000E3A5C, 0);
-    if (i == 3) call tx(lx, ly, 0x00FFFFFF, "/");
-    if (i == 7) call tx(lx, ly, 0x00FFFFFF, "*");
-    if (i == 11) call tx(lx, ly, 0x00FFFFFF, "-");
-    if (i == 12) call tx(lx, ly, 0x00FFFFFF, "C");
-    if (i == 14) call tx(lx, ly, 0x00FFFFFF, "=");
-    if (i == 15) call tx(lx, ly, 0x00FFFFFF, "+");
+    if (col < 3 && row < 3) nw::number(lx, ly, 0x00000080, (2 - row) * 3 + col + 1);
+    if (i == 13) bold(lx, ly, 0x00000080, "0");
+    if (i == 3) bold(lx, ly, 0x00800000, "/");
+    if (i == 7) bold(lx, ly, 0x00800000, "*");
+    if (i == 11) bold(lx, ly, 0x00800000, "-");
+    if (i == 12) bold(lx, ly, 0x00800000, "C");
+    if (i == 14) bold(lx, ly, 0x00800000, "=");
+    if (i == 15) bold(lx, ly, 0x00800000, "+");
 }
 
 0A calc_draw(1A theme, 1A x, 1A y, 1A w, 1A h, 1A value, 1A error) {
@@ -535,41 +893,36 @@
     1A pw = (w - 32) / 4;
     1A ph = (h - 160) / 4;
     1A hit = pad_hit(nw::mouse_x(), nw::mouse_y(), gx, gy, pw, ph);
+    1A down = 0;
     1A i = 0;
     1A bx = 0;
     1A by = 0;
     1A col = 0;
-    1A tone = 4;
-    nw::rgrad(x + 15, y + 45, w - 30, 92, 8, 0x007FA9C4, 0x007FA9C4);
-    nw::rgrad(x + 16, y + 46, w - 32, 90, 7, 0x00F8FDFF, 0x00D2E8F5);
-    nw::text(x + 32, y + 60, 0x004F7896, "RESULT");
+    sunken(x + 16, y + 46, w - 32, 90, 0x00FFFFFF);
     if (error == 1) {
-        nw::text(x + 32, y + 100, 0x00C0392B, "Error");
+        nw::text(x + 32, y + 96, 0x00800000, "Error");
     } else {
-        nw::number(x + 32, y + 100, 0x000E3A5C, value);
+        nw::number(x + 32, y + 96, 0x00000000, value);
     }
     i = 0;
     while (i < 16) {
         col = i - (i / 4) * 4;
         bx = gx + col * pw;
         by = gy + (i / 4) * ph;
-        tone = 4;
-        if (col == 3) tone = theme;
-        if (i == 12) tone = 5;
-        if (i == 14) tone = 1;
-        if (i == hit) call gbtn(bx, by, pw - 8, ph - 8, tone, 1);
-        else call gbtn(bx, by, pw - 8, ph - 8, tone, 0);
-        call key_label(i, bx, by, pw - 8, ph - 8);
+        down = 0;
+        if (i == hit && nw::mouse_buttons() == 1) down = 1;
+        button(bx, by, pw - 8, ph - 8, down);
+        key_label(i, bx, by, pw - 8, ph - 8);
         i = i + 1;
     }
 }
 
 // ---------- file manager ----------
-0A place(1A x, 1A y, 1A sel, str label) {
+0A place(1A x, 1A y, str label) {
     str l2 = label;
-    if (sel == 1) nw::rgrad(x, y, 150, 24, 5, 0x00E8F8FF, 0x009FD8F6);
-    else nw::rgrad(x, y, 150, 24, 5, 0x00F7FBFE, 0x00E3EFF7);
-    nw::text(x + 14, y + 8, 0x000E3A5C, l2);
+    button(x, y, 150, 24, 0);
+    icon(1, x + 6, y + 4, 16);
+    nw::text(x + 28, y + 8, 0x00000000, l2);
 }
 
 0A files_draw(1A theme, 1A x, 1A y, 1A w, 1A h, 1A selected, 1A notice, 1A top) {
@@ -578,228 +931,248 @@
     1A i = 0;
     1A idx = 0;
     1A yy = 0;
-    1A mx = nw::mouse_x();
-    1A my = nw::mouse_y();
-    nw::text(x + 24, y + 58, 0x004F7896, nw::fs_path());
-    call gbtn(x + 24, y + 80, 92, 28, 4, inside(mx, my, x + 24, y + 80, 92, 28));
-    nw::text(x + 52, y + 90, 0x000E3A5C, "Up");
-    call gbtn(x + 126, y + 80, 104, 28, 4, inside(mx, my, x + 126, y + 80, 104, 28));
-    nw::text(x + 160, y + 90, 0x000E3A5C, "Root");
-    call gbtn(x + 240, y + 80, 116, 28, theme, inside(mx, my, x + 240, y + 80, 116, 28));
-    call tx(x + 262, y + 90, 0x00FFFFFF, "Open file");
-    nw::text(x + 24, y + 128, accent_dim(theme), "PLACES");
-    call place(x + 24, y + 150, 1, "Root  /");
-    call place(x + 24, y + 178, 0, "Home  /home");
-    call place(x + 24, y + 206, 0, "System  /sys");
-    call place(x + 24, y + 234, 0, "Bin  /bin");
-    if (notice == 1) nw::text(x + 24, y + 278, 0x00C0392B, "File too large.");
-    nw::rgrad(x + 198, y + 126, w - 222, 38, 5, 0x00FFFFFF, 0x00D6E8F4);
-    nw::text(x + 210, y + 144, 0x004F7896, "TYPE");
-    nw::text(x + 280, y + 144, 0x004F7896, "NAME");
-    nw::text(x + w - 158, y + 144, 0x004F7896, "SIZE");
+    1A c = 0;
+    nw::text(x + 16, y + 54, 0x00000000, "Address:");
+    sunken(x + 88, y + 46, w - 104, 24, 0x00FFFFFF);
+    nw::text(x + 96, y + 54, 0x00000000, nw::fs_path());
+    button(x + 24, y + 80, 92, 28, 0);
+    nw::text(x + 62, y + 90, 0x00000000, "Up");
+    button(x + 126, y + 80, 104, 28, 0);
+    nw::text(x + 162, y + 90, 0x00000000, "Root");
+    button(x + 240, y + 80, 116, 28, 0);
+    nw::text(x + 262, y + 90, 0x00000000, "Open file");
+    nw::text(x + 24, y + 128, 0x00000000, "Places");
+    place(x + 24, y + 150, "Root  /");
+    place(x + 24, y + 178, "Home");
+    place(x + 24, y + 206, "System");
+    place(x + 24, y + 234, "Bin");
+    button(x + 24, y + 262, 150, 24, 0);
+    drive_icon(x + 28, y + 256);
+    nw::text(x + 76, y + 270, 0x00000000, "Disks");
+    if (notice == 1) nw::text(x + 24, y + 302, 0x00800000, "File too large.");
+    sunken(x + 196, y + 124, w - 218, h - 134, 0x00FFFFFF);
+    button(x + 198, y + 126, w - 222, 38, 0);
+    nw::text(x + 210, y + 141, 0x00000000, "Type");
+    nw::text(x + 280, y + 141, 0x00000000, "Name");
+    nw::text(x + w - 158, y + 141, 0x00000000, "Size");
     i = 0;
     while (i < rv) {
         idx = top + i;
         yy = y + 184 + i * 23;
         if (idx < n) {
+            c = 0x00000000;
             if (idx == selected) {
-                nw::rgrad(x + 198, yy, w - 222, 22, 4, 0x00BFE8FC, 0x008FD0F4);
-            } else if (i - (i / 2) * 2 == 0) {
-                nw::rect(x + 198, yy, w - 222, 22, 0x00FFFFFF);
-            } else {
-                nw::rect(x + 198, yy, w - 222, 22, 0x00EEF6FB);
+                nw::rect(x + 198, yy, w - 222, 22, 0x00000080);
+                c = 0x00FFFFFF;
             }
             if (nw::fs_type(idx) == 1) {
-                nw::text(x + 210, yy + 7, 0x002E9E4F, "DIR");
+                icon(1, x + 210, yy + 3, 16);
             } else {
-                nw::text(x + 210, yy + 7, 0x004F7896, "FILE");
-                nw::number(x + w - 158, yy + 7, 0x004F7896, nw::fs_size(idx));
+                icon(7, x + 210, yy + 3, 16);
+                nw::number(x + w - 158, yy + 7, c, nw::fs_size(idx));
             }
-            nw::text(x + 280, yy + 7, 0x000E3A5C, nw::fs_name(idx));
+            nw::text(x + 280, yy + 7, c, nw::fs_name(idx));
         }
         i = i + 1;
     }
-    if (n == 0) nw::text(x + 210, y + 188, 0x004F7896, "This directory is empty.");
+    if (n == 0) nw::text(x + 210, y + 188, 0x00808080, "This directory is empty.");
 }
 
 // ---------- context menus ----------
-0A ctx_box(1A x, 1A y, 1A w, 1A h) {
-    nw::glass(x - 2, y + 4, w + 4, h + 4, 10, 0x0006223B, 45);
-    nw::rgrad(x, y, w, h, 8, 0x00F7FBFE, 0x00E3EFF7);
-    nw::glass(x + 1, y + 1, w - 2, 22, 6, 0x00FFFFFF, 95);
-    nw::rect(x, y, w, 1, 0x00A6DCFA);
-}
-
 0A ctx_item(1A x, 1A y, 1A w, str label, 1A hot) {
     str s = label;
-    if (hot == 1) nw::rgrad(x, y, w, 26, 5, 0x00BFE8FC, 0x008FD0F4);
-    else nw::rgrad(x, y, w, 26, 5, 0x00F7FBFE, 0x00EEF6FB);
-    nw::text(x + 10, y + 9, 0x000E3A5C, s);
+    1A c = 0x00000000;
+    if (hot == 1) {
+        nw::rect(x, y, w, 26, 0x00000080);
+        c = 0x00FFFFFF;
+    }
+    nw::text(x + 14, y + 9, c, s);
 }
 
 0A ctx_draw(1A theme, 1A x, 1A y, 1A kind, 1A sub) {
-    str s3 = "";
     1A mx = nw::mouse_x();
     1A my = nw::mouse_y();
-    1A i = 0;
     1A w = 210;
     1A h = 150;
     1A sx = 0;
     1A sy = 0;
-    1A sh = 94;
     if (kind == 2) h = 94;
-    call ctx_box(x, y, w, h);
+    raised(x, y, w, h);
     if (kind == 1) {
-        call ctx_item(x + 5, y + 5, w - 10, "Open", inside(mx, my, x + 5, y + 5, w - 10, 26));
-        call ctx_item(x + 5, y + 33, w - 10, "Open with...", inside(mx, my, x + 5, y + 33, w - 10, 26));
-        call ctx_item(x + 5, y + 61, w - 10, "Rename", inside(mx, my, x + 5, y + 61, w - 10, 26));
-        call ctx_item(x + 5, y + 89, w - 10, "Delete", inside(mx, my, x + 5, y + 89, w - 10, 26));
-        call ctx_item(x + 5, y + 117, w - 10, "Properties", inside(mx, my, x + 5, y + 117, w - 10, 26));
+        ctx_item(x + 5, y + 5, w - 10, "Open", inside(mx, my, x + 5, y + 5, w - 10, 26));
+        ctx_item(x + 5, y + 33, w - 10, "Open with...", inside(mx, my, x + 5, y + 33, w - 10, 26));
+        ctx_item(x + 5, y + 61, w - 10, "Rename", inside(mx, my, x + 5, y + 61, w - 10, 26));
+        ctx_item(x + 5, y + 89, w - 10, "Delete", inside(mx, my, x + 5, y + 89, w - 10, 26));
+        ctx_item(x + 5, y + 117, w - 10, "Properties", inside(mx, my, x + 5, y + 117, w - 10, 26));
         if (sub == 1) {
             if (x + w + 190 > 1280) sx = x - 190;
             else sx = x + w;
             sy = y + 33;
-            call ctx_box(sx, sy, 190, sh);
-            call ctx_item(sx + 5, sy + 5, 180, "Terminal", inside(mx, my, sx + 5, sy + 5, 180, 26));
-            call ctx_item(sx + 5, sy + 33, 180, "Notepad", inside(mx, my, sx + 5, sy + 33, 180, 26));
-            nw::text(sx + 15, sy + 71, 0x008FB8D0, "More applications...");
+            raised(sx, sy, 190, 94);
+            ctx_item(sx + 5, sy + 5, 180, "Terminal", inside(mx, my, sx + 5, sy + 5, 180, 26));
+            ctx_item(sx + 5, sy + 33, 180, "Notepad", inside(mx, my, sx + 5, sy + 33, 180, 26));
+            ctx_item(sx + 5, sy + 61, 180, "Paint", inside(mx, my, sx + 5, sy + 61, 180, 26));
         }
     } else {
-        call ctx_item(x + 5, y + 5, w - 10, "Create...", inside(mx, my, x + 5, y + 5, w - 10, 26));
-        call ctx_item(x + 5, y + 33, w - 10, "Open in Terminal", inside(mx, my, x + 5, y + 33, w - 10, 26));
-        call ctx_item(x + 5, y + 61, w - 10, "Properties", inside(mx, my, x + 5, y + 61, w - 10, 26));
+        ctx_item(x + 5, y + 5, w - 10, "Create...", inside(mx, my, x + 5, y + 5, w - 10, 26));
+        ctx_item(x + 5, y + 33, w - 10, "Open in NwOS Prompt", inside(mx, my, x + 5, y + 33, w - 10, 26));
+        ctx_item(x + 5, y + 61, w - 10, "Properties", inside(mx, my, x + 5, y + 61, w - 10, 26));
         if (sub == 2) {
             if (x + w + 190 > 1280) sx = x - 190;
             else sx = x + w;
             sy = y + 5;
-            call ctx_box(sx, sy, 190, 66);
-            call ctx_item(sx + 5, sy + 5, 180, "Folder", inside(mx, my, sx + 5, sy + 5, 180, 26));
-            call ctx_item(sx + 5, sy + 33, 180, "File", inside(mx, my, sx + 5, sy + 33, 180, 26));
+            raised(sx, sy, 190, 66);
+            ctx_item(sx + 5, sy + 5, 180, "Folder", inside(mx, my, sx + 5, sy + 5, 180, 26));
+            ctx_item(sx + 5, sy + 33, 180, "File", inside(mx, my, sx + 5, sy + 33, 180, 26));
         }
     }
-    s3 = "";
 }
 
-// ---------- editor ----------
-0A edit_draw(1A theme, 1A x, 1A y, 1A w, 1A h, str name, 1A cl, 1A cc) {
-    1A c = accent(theme);
-    str n2 = name;
-    if (cc > (w - 100) / 8) cc = (w - 100) / 8;
-    if (cl > (h - 160) / 8) cl = (h - 160) / 8;
-    nw::rgrad(x + 21, y + 57, w - 42, h - 150, 6, 0x007FA9C4, 0x007FA9C4);
-    nw::rgrad(x + 22, y + 58, w - 44, h - 152, 5, 0x00FFFFFF, 0x00F3F9FD);
-    nw::rgrad(x + 22, y + 58, 14, h - 152, 5, 0x00E1EFF8, 0x00D2E6F2);
-    nw::text(x + 42, y + 74, accent_dim(theme), n2);
-    nw::text(x + 42, y + 100, 0x000E3A5C, nw::buf_text());
-    nw::rgrad(x + 22, y + h - 82, w - 44, 30, 6, 0x00F4FAFE, 0x00D2E6F2);
-    nw::text(x + 42, y + h - 72, 0x004F7896, "Type, Enter, Ctrl+S saves");
-    nw::rect(x + 42 + cc * 8, y + 100 + (cl - 1) * 8, 7, 10, c);
+// a greyed or a normal row of a desktop menu
+0A desk_item(1A x, 1A y, str label, 1A able) {
+    str s = label;
+    if (able == 0) {
+        nw::text(x + 19, y + 9, 0x00808080, s);
+    } else {
+        ctx_item(x + 5, y, 200, s, inside(nw::mouse_x(), nw::mouse_y(), x + 5, y, 200, 26));
+    }
+}
+
+// kind 3: on a desktop icon (flags: 1 file, 2 picture, 4 folder), 4: empty desk
+0A desk_menu(1A x, 1A y, 1A kind, 1A flags) {
+    1A isfile = flags - (flags / 2) * 2;
+    1A pic = (flags / 2) - (flags / 4) * 2;
+    1A dir = flags / 4;
+    if (kind == 3) {
+        raised(x, y, 210, 150);
+        desk_item(x, y + 5, "Open", 1);
+        desk_item(x, y + 33, "Open with Notepad", isfile * (1 - dir));
+        desk_item(x, y + 61, "Open with Paint", pic);
+        desk_item(x, y + 89, "Rename", isfile);
+        desk_item(x, y + 117, "Delete", isfile);
+    } else {
+        raised(x, y, 210, 150);
+        desk_item(x, y + 5, "New folder", 1);
+        desk_item(x, y + 33, "New text file", 1);
+        desk_item(x, y + 61, "Arrange icons", 1);
+        desk_item(x, y + 89, "Refresh", 1);
+        desk_item(x, y + 117, "Open in NwOS Prompt", 1);
+    }
+}
+
+// ---------- Notepad and the flash drive page are drawn by the kernel ----------
+// hand the inside of a window to the kernel: op 140 Notepad, 145 USB
+0A kernel_page(1A op, 1A x, 1A y, 1A w, 1A h) {
+    nw::shi(104, (x + 3 + 4096) * 65536 + y + 24 + 4096);
+    nw::shi(105, (w - 6) * 65536 + h - 27);
+    nw::shi(op, 0);
 }
 
 // ---------- settings ----------
 0A theme_card(1A cur, 1A t, 1A x, 1A y, 1A cw, str name) {
     str nm = name;
-    1A mx = nw::mouse_x();
-    1A my = nw::mouse_y();
-    if (cur == t) nw::rgrad(x - 2, y - 2, cw + 4, 116, 10, accent(t), accent(t));
-    else nw::rgrad(x - 1, y - 1, cw + 2, 114, 9, 0x00B9D6E8, 0x00B9D6E8);
-    if (inside(mx, my, x, y, cw, 112) == 1) {
-        nw::rgrad(x, y, cw, 112, 8, 0x00F0FAFF, 0x00C9E8F8);
-    } else {
-        nw::rgrad(x, y, cw, 112, 8, 0x00FFFFFF, 0x00E3EFF7);
-    }
-    nw::glass(x + 1, y + 1, cw - 2, 30, 7, 0x00FFFFFF, 90);
-    nw::orb(x + 42, y + 42, 24, accent(t));
-    nw::text(x + 82, y + 26, 0x000E3A5C, nm);
-    nw::text(x + 82, y + 50, 0x004F7896, "Preset");
-    if (cur == t) nw::text(x + 82, y + 74, accent_dim(t), "ACTIVE");
-    else nw::text(x + 82, y + 74, 0x004F7896, "Apply");
+    button(x, y, cw, 112, 0);
+    sunken(x + 12, y + 12, cw - 24, 56, 0x00008080);
+    hgrad(x + 24, y + 24, cw - 48, 20, accent(t), accent_lt(t));
+    bold(x + 30, y + 30, 0x00FFFFFF, "Window");
+    nw::text(x + 14, y + 86, 0x00000000, nm);
+    if (cur == t) bold(x + cw - 66, y + 86, 0x00000080, "Active");
 }
 
 0A set_draw(1A theme, 1A x, 1A y, 1A w, 1A h) {
-    1A c = accent(theme);
     1A cw = card_w(w);
-    nw::rgrad(x + 22, y + 58, 190, h - 96, 7, 0x00F4FAFE, 0x00D9EAF5);
-    nw::text(x + 40, y + 78, accent_dim(theme), "APPEARANCE");
-    nw::rgrad(x + 24, y + 98, 186, 30, 6, 0x00E8F8FF, 0x009FD8F6);
-    nw::glass(x + 25, y + 99, 184, 12, 5, 0x00FFFFFF, 90);
-    nw::text(x + 40, y + 108, 0x000E3A5C, "Accent color");
-    nw::rgrad(x + 36, y + 150, 158, 118, 9, 0x007FA9C4, 0x007FA9C4);
-    nw::rgrad(x + 37, y + 151, 156, 116, 8, accent_lt(theme), 0x00FFFFFF);
-    nw::orb(x + 115, y + 209, 34, c);
-    nw::text(x + 232, y + 62, 0x000E3A5C, "Accent color");
-    nw::text(x + 232, y + 84, 0x004F7896, "Pick an accent color.");
-    call theme_card(theme, 0, x + card_x(w, 0), y + card_y(0), cw, "Aqua");
-    call theme_card(theme, 1, x + card_x(w, 1), y + card_y(1), cw, "Meadow");
-    call theme_card(theme, 2, x + card_x(w, 2), y + card_y(2), cw, "Orchid");
-    call theme_card(theme, 3, x + card_x(w, 3), y + card_y(3), cw, "Sunset");
-    nw::rect(x + 232, y + 372, w - 262, 1, 0x00B9D6E8);
-    nw::text(x + 232, y + 390, 0x000E3A5C, "Wallpaper");
-    nw::text(x + 232, y + 410, 0x004F7896, "Edit sys/wallpaper.png.");
+    sunken(x + 22, y + 58, 190, h - 96, 0x00FFFFFF);
+    nw::rect(x + 26, y + 98, 182, 30, 0x00000080);
+    nw::text(x + 40, y + 108, 0x00FFFFFF, "Appearance");
+    nw::text(x + 232, y + 62, 0x00000000, "Color scheme");
+    nw::text(x + 232, y + 84, 0x00000000, "Pick the title bar colors.");
+    theme_card(theme, 0, x + card_x(w, 0), y + card_y(0), cw, "NwOS Standard");
+    theme_card(theme, 1, x + card_x(w, 1), y + card_y(1), cw, "Spruce");
+    theme_card(theme, 2, x + card_x(w, 2), y + card_y(2), cw, "Eggplant");
+    theme_card(theme, 3, x + card_x(w, 3), y + card_y(3), cw, "Brick");
 }
 
 // ---------- system monitor ----------
 0A meter(1A x, 1A y, 1A mw, 1A v, 1A theme) {
-    1A bar = v * mw / 100;
-    if (bar > mw) bar = mw;
-    nw::rgrad(x, y, mw, 64, 6, 0x00CFE3F0, 0x00EFF7FC);
-    if (bar > 6) {
-        nw::rgrad(x, y, bar, 64, 6, accent_lt(theme), accent(theme));
-        nw::glass(x + 1, y + 1, bar - 2, 28, 5, 0x00FFFFFF, 85);
+    1A bar = v * (mw - 8) / 100;
+    1A i = 0;
+    if (bar > mw - 8) bar = mw - 8;
+    sunken(x, y, mw, 64, 0x00000000);
+    while (i + 6 <= bar) {
+        nw::rect(x + 4 + i, y + 4, 4, 56, 0x0000C000);
+        i = i + 6;
     }
 }
 
 0A monitor_panel(1A x, 1A y, 1A w, 1A h) {
-    nw::rgrad(x, y, w, h, 8, 0x00FFFFFF, 0x00DCEBF5);
+    nw::rect(x, y, w, h, 0x00808080);
+    nw::rect(x + 1, y + 1, w - 1, h - 1, 0x00FFFFFF);
+    nw::rect(x + 1, y + 1, w - 2, h - 2, 0x00C0C0C0);
 }
 
 0A mon_draw(1A theme, 1A x, 1A y, 1A w, 1A h) {
-    1A c = accent_dim(theme);
     1A cpu = nw::cpu_load();
     1A gpu = nw::gpu_load();
     1A up = nw::uptime_sec();
     1A cw = (w - 78) / 2;
     1A rx = x + 52 + cw;
     1A lx = x + 26;
-    nw::text(lx, y + 64, 0x000E3A5C, "Performance");
-    call monitor_panel(lx, y + 92, cw, 142);
-    nw::text(lx + 18, y + 110, c, "CPU");
-    nw::number(lx + cw - 70, y + 110, 0x000E3A5C, cpu);
-    nw::text(lx + cw - 40, y + 110, 0x004F7896, "%");
-    call meter(lx + 18, y + 140, cw - 36, cpu, theme);
-    call monitor_panel(rx, y + 92, cw, 142);
-    nw::text(rx + 18, y + 110, c, "GPU");
-    nw::number(rx + cw - 70, y + 110, 0x000E3A5C, gpu);
-    nw::text(rx + cw - 40, y + 110, 0x004F7896, "%");
-    call meter(rx + 18, y + 140, cw - 36, gpu, theme);
-    call monitor_panel(lx, y + 254, cw, 168);
-    nw::text(lx + 18, y + 272, c, "MEMORY");
-    nw::text(lx + 18, y + 302, 0x000E3A5C, "RAM");
-    nw::number(lx + cw - 100, y + 302, 0x000E3A5C, nw::ram_mb());
-    nw::text(lx + cw - 46, y + 302, 0x004F7896, "MB");
-    nw::text(lx + 18, y + 332, 0x000E3A5C, "Disk used");
-    nw::number(lx + cw - 100, y + 332, 0x000E3A5C, nw::disk_used_kb());
-    nw::text(lx + cw - 46, y + 332, 0x004F7896, "KB");
-    call monitor_panel(rx, y + 254, cw, 168);
-    nw::text(rx + 18, y + 272, c, "SYSTEM");
-    nw::text(rx + 18, y + 302, 0x000E3A5C, "Uptime");
-    nw::number(rx + cw - 100, y + 302, 0x000E3A5C, up / 60);
-    nw::text(rx + cw - 46, y + 302, 0x004F7896, "MIN");
-    nw::number(rx + cw - 100, y + 326, 0x004F7896, up - (up / 60) * 60);
-    nw::text(rx + cw - 68, y + 326, 0x004F7896, "SEC");
+    monitor_panel(lx, y + 92, cw, 142);
+    nw::text(lx + 18, y + 110, 0x00000000, "CPU");
+    nw::number(lx + cw - 70, y + 110, 0x00000000, cpu);
+    nw::text(lx + cw - 40, y + 110, 0x00000000, "%");
+    meter(lx + 18, y + 140, cw - 36, cpu, theme);
+    monitor_panel(rx, y + 92, cw, 142);
+    nw::text(rx + 18, y + 110, 0x00000000, "GPU");
+    nw::number(rx + cw - 70, y + 110, 0x00000000, gpu);
+    nw::text(rx + cw - 40, y + 110, 0x00000000, "%");
+    meter(rx + 18, y + 140, cw - 36, gpu, theme);
+    monitor_panel(lx, y + 254, cw, 168);
+    bold(lx + 18, y + 272, 0x00000000, "Memory");
+    nw::text(lx + 18, y + 302, 0x00000000, "RAM");
+    nw::number(lx + cw - 100, y + 302, 0x00000000, nw::ram_mb());
+    nw::text(lx + cw - 46, y + 302, 0x00000000, "MB");
+    nw::text(lx + 18, y + 332, 0x00000000, "Disk used");
+    nw::number(lx + cw - 100, y + 332, 0x00000000, nw::disk_used_kb());
+    nw::text(lx + cw - 46, y + 332, 0x00000000, "KB");
+    monitor_panel(rx, y + 254, cw, 168);
+    bold(rx + 18, y + 272, 0x00000000, "System");
+    nw::text(rx + 18, y + 302, 0x00000000, "Uptime");
+    nw::number(rx + cw - 100, y + 302, 0x00000000, up / 60);
+    nw::text(rx + cw - 46, y + 302, 0x00000000, "min");
+    nw::number(rx + cw - 100, y + 326, 0x00000000, up - (up / 60) * 60);
+    nw::text(rx + cw - 68, y + 326, 0x00000000, "sec");
+}
+
+// two pages: the process list (drawn by the kernel) and the meters
+0A taskman_draw(1A theme, 1A x, 1A y, 1A w, 1A h, 1A page, 1A open) {
+    1A down = 0;
+    if (page == 0) {
+        // bits 1..5: the built-in windows that are open
+        nw::shi(104, (x + 3 + 4096) * 65536 + y + 24 + 4096);
+        nw::shi(105, (w - 6) * 65536 + h - 27);
+        nw::shi(151, open * 2 + 32);
+    } else {
+        mon_draw(theme, x, y, w, h);
+        down = 1;
+    }
+    button(x + 12, y + 30, 110, 24, 1 - down);
+    nw::text(x + 31, y + 38, 0x00000000, "Processes");
+    button(x + 124, y + 30, 110, 24, down);
+    nw::text(x + 135, y + 38, 0x00000000, "Performance");
 }
 
 // ============================================================
 //  window manager
-//  w[] : 6 windows x 24 ints
+//  w[] : 18 windows x 24 ints
 //   +0 open  +1 mode(0 normal,2 maximized,3 fullscreen)
 //   +2..5 normal rect  +6..9 effective rect  +10 minimized
 //   +11 z-order stamp  +12.. per-app state
-//  ids: 0 terminal 1 files 2 editor 3 calculator 4 settings 5 monitor
+//  ids: 1 files 2 editor 3 calculator 4 settings 5 monitor
+//       6 + 2*s text window of program s, 7 + 2*s its graphics window
 // ============================================================
 1A main() {
-    1A w[144];
-    str ename = "note.txt";
+    1A w[432];
     str ttl = "";
     1A running = 1;
     1A theme = 0;
@@ -822,7 +1195,6 @@
     1A mzv = 0;
     1A fs = 0;
     1A req = -1;
-    1A ldreq = 0;
     1A fopen = 0;
     1A act = 0;
     1A aid = 0;
@@ -882,27 +1254,100 @@
     1A ctx_y = 0;
     1A ctx_sub = 0;
     1A nf = 0;
+    1A sub = -1;
+    1A held = -1;
+    1A grabx = 0;
+    1A graby = 0;
+    1A pressx = 0;
+    1A pressy = 0;
+    1A moved = 0;
+    1A cview = -1;
+    1A wheel = 0;
+    1A ctx_icon = -1;
+    1A ctx_flags = 0;
+    1A mask = 0;
+    1A s = 0;
+    1A state = 0;
+    1A k = 0;
+    1A bw = 0;
+    1A taskpins = 0;
+    1A task_drag = -1;
+    1A task_drag_start = 0;
+    1A task_drag_moved = 0;
+    1A task_target = 0;
+    1A pin_kind = 0;
+    1A blocked = 0;
+    1A seen = 0;
+    1A lastsec = -1;
+    1A pop = 0;
+    1A sliding = 0;
+    1A shown = 0;
+    1A unmuted = 50;
+    1A furry = 0;
     str nname = "";
     str oldname = "";
     i = 0;
-    while (i < 144) {
+    while (i < 432) {
         w[i] = 0;
         i = i + 1;
     }
-    nw::buf_clear();
     while (running == 1) {
         mx = nw::mouse_x();
         my = nw::mouse_y();
         btn = nw::mouse_buttons();
         key = nw::pollkey();
+        if (key == 255 && nw::shi(154, 0) == 3) {
+            req = 5;
+            menu = 0;
+            sub = -1;
+            pop = 0;
+            ctx = 0;
+            ctx_sub = 0;
+            key = 0;
+            dirty = 1;
+        }
         cp = -1;
+
+        // ---- programs: run them, then match the windows to them ----
+        mask = nw::shi(100, 0);
+        s = 0;
+        while (s < 6) {
+            state = nw::shi(101, s);
+            k = 0;
+            while (k < 2) {
+                j = 6 + s * 2 + k;
+                b = j * 24;
+                seen = 0;
+                if (k == 0 && state > 0) seen = 1;
+                if (k == 1 && state == 3) seen = 1;
+                if (seen == 1 && w[b] == 0) {
+                    w[b] = 1;
+                    w[b + 1] = 0;
+                    w[b + 2] = dflt(j, 0);
+                    w[b + 3] = dflt(j, 1);
+                    w[b + 4] = dflt(j, 2);
+                    w[b + 5] = dflt(j, 3);
+                    w[b + 10] = 0;
+                    zc = zc + 1;
+                    w[b + 11] = zc;
+                    menu = 0;
+                    dirty = 1;
+                }
+                if (seen == 0 && w[b] == 1) {
+                    w[b] = 0;
+                    dirty = 1;
+                }
+                k = k + 1;
+            }
+            s = s + 1;
+        }
 
         // ---- effective rects, focus, maximized stack ----
         foc = -1;
         fz = 0;
         mzv = 0;
         i = 0;
-        while (i < 6) {
+        while (i < 18) {
             b = i * 24;
             if (w[b] == 1) {
                 w[b + 6] = w[b + 2];
@@ -913,7 +1358,7 @@
                     w[b + 6] = 0;
                     w[b + 7] = 0;
                     w[b + 8] = 1280;
-                    w[b + 9] = 680;
+                    w[b + 9] = 692;
                 }
                 if (w[b + 1] == 3) {
                     w[b + 6] = 0;
@@ -938,6 +1383,29 @@
             if (w[foc * 24 + 1] == 3) fs = 1;
         }
 
+        // ---- taskbar pin drag tracking ----
+        if (btn == 1 && task_drag >= 0) {
+            if (mx < task_drag_start - 5 || mx > task_drag_start + 5) {
+                task_drag_moved = 1;
+                dirty = 1;
+            }
+        }
+        if (btn == 0 && lastbtn == 1 && task_drag >= 0) {
+            taskpins = nw::shi(160, 0);
+            if (task_drag_moved == 1 && taskpins > 0) {
+                task_target = (mx - 70) / 44;
+                task_target = clampi(task_target, 0, taskpins - 1);
+                nw::shi(162, task_drag * 256 + task_target);
+            } else {
+                j = nw::shi(166, task_drag);
+                if (j < 0) j = nw::shi(164, task_drag);
+                if (j > 0) req = j;
+            }
+            task_drag = -1;
+            task_drag_moved = 0;
+            dirty = 1;
+        }
+
         // ---- context menu hover / right click ----
         if (ctx != 0 && (mx != lmx || my != lmy)) dirty = 1;
         if (btn == 2 && lastbtn == 0) {
@@ -945,11 +1413,13 @@
             chg = 1;
             menu = 0;
             ctx = 0;
+            pop = 0;
             ctx_sub = 0;
+            hitf = 0;
             top = -1;
             tz = 0;
             j = 0;
-            while (j < 6) {
+            while (j < 18) {
                 b = j * 24;
                 if (w[b] == 1 && w[b + 10] == 0) {
                     if (w[b + 11] > tz && inside(mx, my, w[b + 6], w[b + 7], w[b + 8], w[b + 9]) == 1) {
@@ -959,7 +1429,53 @@
                 }
                 j = j + 1;
             }
-            if (top == 1) {
+            if (top < 0 && my < 692) {
+                ctx_icon = desk_hit(mx, my);
+                ctx_x = mx;
+                ctx_y = my;
+                if (ctx_x > 1060) ctx_x = 1060;
+                if (ctx_y > 530) ctx_y = 530;
+                if (ctx_icon >= 0) {
+                    ctx = 3;
+                    ctx_flags = nw::shi(134, ctx_icon);
+                } else {
+                    ctx = 4;
+                }
+            }
+            if (my >= 692) {
+                taskpins = nw::shi(160, 0);
+                if (mx >= 70 && mx < 70 + taskpins * 44) {
+                    nw::shi(167, (mx - 70) / 44);
+                    hitf = 1;
+                } else if (mx >= 70 + taskpins * 44 && mx < 1120) {
+                    n = 0;
+                    j = 1;
+                    while (j < 18) {
+                        b = j * 24;
+                        if (w[b] == 1 && nw::shi(165, j) == 0) n = n + 1;
+                        j = j + 1;
+                    }
+                    bw = 150;
+                    if (n > 0) {
+                        bw = (1120 - (70 + taskpins * 44) - 6) / n;
+                        if (bw > 150) bw = 150;
+                    }
+                    k = 0;
+                    j = 1;
+                    while (j < 18) {
+                        b = j * 24;
+                        if (w[b] == 1 && nw::shi(165, j) == 0) {
+                            if (inside(mx, my, 70 + taskpins * 44 + k * bw, 696, bw - 3, 21) == 1) {
+                                nw::shi(163, j);
+                                hitf = 1;
+                            }
+                            k = k + 1;
+                        }
+                        j = j + 1;
+                    }
+                }
+            }
+            if (top == 1 && w[39] == 0) {
                 b = top * 24;
                 ctx_x = mx;
                 ctx_y = my;
@@ -987,7 +1503,87 @@
             dirty = 1;
             chg = 1;
             hitf = 0;
-            if (ctx != 0) {
+            if (pop == 3) {
+                if (inside(mx, my, 870, 452, 408, 240) == 1) {
+                    hitf = 1;
+                    if (inside(mx, my, 886, 650, 112, 26) == 1) nw::shi(170, 0);
+                    if (inside(mx, my, 1008, 650, 126, 26) == 1) {
+                        j = nw::shi(173, 0);
+                        if (j > 0) req = j;
+                        pop = 0;
+                    }
+                } else if (inside(mx, my, 1150, 696, 44, 21) == 0) {
+                    pop = 0;
+                }
+            }
+            if (pop == 1) {
+                if (inside(mx, my, 1084, 500, 96, 192) == 1) {
+                    hitf = 1;
+                    if (inside(mx, my, 1110, 524, 46, 132) == 1) sliding = 1;
+                    if (inside(mx, my, 1094, 664, 76, 22) == 1) {
+                        j = nw::shi(115, 0);
+                        if (j > 0) {
+                            unmuted = j;
+                            nw::shi(116, 0);
+                        } else {
+                            nw::shi(116, unmuted);
+                            nw::shi(117, 0);
+                        }
+                    }
+                } else if (inside(mx, my, 1122, 696, 24, 21) == 0) {
+                    pop = 0;
+                }
+            }
+            if (pop == 2) {
+                if (inside(mx, my, 1030, 442, 248, 250) == 1) {
+                    hitf = 1;
+                    if (inside(mx, my, 1036, 448, 22, 20) == 1) shown = shown - 12;
+                    if (inside(mx, my, 1060, 448, 22, 20) == 1) shown = shown - 1;
+                    if (inside(mx, my, 1200, 448, 22, 20) == 1) shown = shown + 1;
+                    if (inside(mx, my, 1224, 448, 22, 20) == 1) shown = shown + 12;
+                    if (inside(mx, my, 1040, 664, 160, 24) == 1) {
+                        j = nw::shi(118, 0);
+                        shown = (j / 10000) * 12 + (j / 100 - (j / 10000) * 100) - 1;
+                    }
+                    // January 1900 .. December 2100
+                    shown = clampi(shown, 22800, 25211);
+                } else if (inside(mx, my, 1222, 696, 55, 21) == 0) {
+                    pop = 0;
+                }
+            }
+            if (ctx >= 3 && hitf == 0) {
+                r = -1;
+                j = 0;
+                while (j < 5) {
+                    if (inside(mx, my, ctx_x + 5, ctx_y + 5 + j * 28, 200, 26) == 1) r = j;
+                    j = j + 1;
+                }
+                if (r >= 0) hitf = 1;
+                k = ctx;
+                ctx = 0;
+                if (k == 3 && r >= 0) {
+                    if (r == 0) {
+                        j = nw::shi(133, ctx_icon);
+                        if (j == 100) { req = 1; cview = 1; }
+                        else if (j == 1) { req = 1; cview = 0; }
+                        else if (j > 0) req = j;
+                    }
+                    if (r == 1) {
+                        j = nw::shi(136, ctx_icon);
+                        if (j > 0) req = j;
+                    }
+                    if (r == 2 && ctx_flags / 2 - (ctx_flags / 4) * 2 == 1) nw::shi(135, ctx_icon * 256 + 4);
+                    if (r == 3) nw::shi(135, ctx_icon * 256 + 2);
+                    if (r == 4) nw::shi(135, ctx_icon * 256 + 3);
+                }
+                if (k == 4) {
+                    if (r == 0) nw::shi(135, 0);
+                    if (r == 1) nw::shi(135, 1);
+                    if (r == 2) nw::shi(135, 5);
+                    if (r == 4) nw::shi(150, 1);
+                }
+            }
+            if (ctx != 0 && hitf == 0) {
                 sx = ctx_x + 210;
                 if (ctx_x + 210 + 190 > 1280) sx = ctx_x - 190;
                 sy = ctx_y + 5;
@@ -1027,9 +1623,12 @@
                         ctx = 0;
                         hitf = 1;
                     } else if (ctx_sub == 1 && inside(mx, my, sx + 5, sy + 33, 180, 26) == 1) {
-                        ename = nw::fs_name(w[36]);
-                        ldreq = 1;
-                        req = 2;
+                        j = nw::shi(139, w[36]);
+                        if (j > 0) req = j;
+                        ctx = 0;
+                        hitf = 1;
+                    } else if (ctx_sub == 1 && inside(mx, my, sx + 5, sy + 61, 180, 26) == 1) {
+                        nw::shi(138, w[36]);
                         ctx = 0;
                         hitf = 1;
                     } else {
@@ -1041,7 +1640,7 @@
                         else ctx_sub = 2;
                         hitf = 1;
                     } else if (inside(mx, my, ctx_x + 5, ctx_y + 33, 200, 26) == 1) {
-                        req = 0;
+                        nw::shi(150, 0);
                         ctx = 0;
                         hitf = 1;
                     } else if (inside(mx, my, ctx_x + 5, ctx_y + 61, 200, 26) == 1) {
@@ -1063,68 +1662,98 @@
                     }
                 }
             }
-            if (menu == 1) {
+            if (menu == 1 && hitf == 0) {
                 hitf = 1;
-                if (inside(mx, my, 6, 232, 380, 444) == 1) {
-                    j = 0;
-                    while (j < 6) {
-                        if (inside(mx, my, 18, 266 + j * 46, 216, 42) == 1) req = j;
-                        j = j + 1;
-                    }
-                    if (inside(mx, my, 250, 316, 128, 34) == 1) {
-                        nw::fs_enter("/");
-                        req = 1;
-                        w[36] = 99;
-                        w[38] = 0;
-                    }
-                    if (inside(mx, my, 250, 356, 128, 34) == 1) {
-                        nw::fs_enter("/home");
-                        req = 1;
-                        w[36] = 99;
-                        w[38] = 0;
-                    }
-                    if (inside(mx, my, 250, 396, 128, 34) == 1) req = 4;
-                    if (inside(mx, my, 250, 436, 128, 34) == 1) req = 5;
-                    if (inside(mx, my, 16, 616, 100, 34) == 1) nw::reboot();
-                    if (inside(mx, my, 124, 616, 100, 34) == 1) running = 0;
-                    if (inside(mx, my, 250, 616, 128, 34) == 1) nw::poweroff();
-                } else if (inside(mx, my, 5, 680, 58, 40) == 1) {
-                    hitf = 0;
-                } else {
+                j = sub_hit(mx, my, sub);
+                r = menu_hit(mx, my);
+                if (j >= 0) {
+                    nw::shi(110, sub * 1000 + j);
                     menu = 0;
+                } else if (r >= 0) {
+                    if (r <= 1) sub = r;
+                    else menu = 0;
+                    if (r == 2) nw::shi(109, 0);
+                    if (r == 3) req = 1;
+                    if (r == 4) req = 2;
+                    if (r == 5) req = 3;
+                    if (r == 6) nw::shi(148, 1);
+                    if (r == 7) req = 4;
+                    if (r == 8) req = 5;
+                    if (r == 9) running = 0;
+                    if (r == 10) nw::reboot();
+                    if (r == 11) nw::poweroff();
+                } else if (inside(mx, my, 3, 696, 62, 21) == 1) {
+                    hitf = 0;
+                } else if (inside(mx, my, 2, mrow_y(0) - 4, 226, 694 - mrow_y(0) + 4) == 0) {
+                    menu = 0;
+                    hitf = 0;
                 }
             }
-            if (hitf == 0 && fs == 0 && my >= 680) {
+            if (hitf == 0 && fs == 0 && my >= 692) {
                 hitf = 1;
-                if (inside(mx, my, 5, 680, 58, 40) == 1) {
+                taskpins = nw::shi(160, 0);
+                if (mx >= 70 && mx < 70 + taskpins * 44) {
+                    task_drag = (mx - 70) / 44;
+                    task_drag_start = mx;
+                    task_drag_moved = 0;
+                } else if (inside(mx, my, 3, 696, 62, 21) == 1) {
                     menu = 1 - menu;
+                    sub = -1;
+                    pop = 0;
+                } else if (inside(mx, my, 1122, 696, 24, 21) == 1) {
+                    menu = 0;
+                    if (pop == 1) pop = 0;
+                    else pop = 1;
+                } else if (inside(mx, my, 1150, 696, 44, 21) == 1) {
+                    menu = 0;
+                    if (pop == 3) pop = 0;
+                    else {
+                        pop = 3;
+                        nw::shi(170, 0);
+                    }
+                } else if (inside(mx, my, 1222, 696, 55, 21) == 1) {
+                    menu = 0;
+                    if (pop == 2) {
+                        pop = 0;
+                    } else {
+                        pop = 2;
+                        j = nw::shi(118, 0);
+                        shown = (j / 10000) * 12 + (j / 100 - (j / 10000) * 100) - 1;
+                        shown = clampi(shown, 22800, 25211);
+                    }
                 } else {
                     menu = 0;
-                    j = 0;
-                    while (j < 2) {
-                        if (inside(mx, my, 76 + j * 52, 683, 48, 36) == 1) {
-                            b = j * 24;
-                            if (w[b] == 0) {
-                                req = j;
-                            } else if (w[b + 10] == 1) {
-                                w[b + 10] = 0;
-                                zc = zc + 1;
-                                w[b + 11] = zc;
-                            } else if (j == foc) {
-                                w[b + 10] = 1;
-                            } else {
-                                zc = zc + 1;
-                                w[b + 11] = zc;
-                            }
-                        }
+                    n = 0;
+                    j = 1;
+                    while (j < 18) {
+                        if (w[j * 24] == 1 && nw::shi(165, j) == 0) n = n + 1;
                         j = j + 1;
                     }
-                    if (inside(mx, my, 1262, 680, 18, 40) == 1) {
-                        j = 0;
-                        while (j < 6) {
-                            if (w[j * 24] == 1) w[j * 24 + 10] = 1;
-                            j = j + 1;
+                    bw = 150;
+                    if (n > 0) {
+                        bw = (1120 - (70 + taskpins * 44) - 6) / n;
+                        if (bw > 150) bw = 150;
+                    }
+                    k = 0;
+                    j = 1;
+                    while (j < 18) {
+                        b = j * 24;
+                        if (w[b] == 1 && nw::shi(165, j) == 0) {
+                            if (inside(mx, my, 70 + taskpins * 44 + k * bw, 696, bw - 3, 21) == 1) {
+                                if (w[b + 10] == 1) {
+                                    w[b + 10] = 0;
+                                    zc = zc + 1;
+                                    w[b + 11] = zc;
+                                } else if (j == foc) {
+                                    w[b + 10] = 1;
+                                } else {
+                                    zc = zc + 1;
+                                    w[b + 11] = zc;
+                                }
+                            }
+                            k = k + 1;
                         }
+                        j = j + 1;
                     }
                 }
             }
@@ -1132,7 +1761,7 @@
                 top = -1;
                 tz = 0;
                 j = 0;
-                while (j < 6) {
+                while (j < 18) {
                     b = j * 24;
                     if (w[b] == 1) {
                         if (w[b + 10] == 0) {
@@ -1162,22 +1791,20 @@
                     cw = w[b + 8];
                     ch = w[b + 9];
                     md = w[b + 1];
-                    if (inside(mx, my, cx + cw - 38, cy + 8, 26, 22) == 1) {
-                        w[b] = 0;
-                    } else if (inside(mx, my, cx + cw - 68, cy + 8, 26, 22) == 1) {
+                    if (md != 3 && inside(mx, my, cx + cw - 22, cy + 6, 16, 14) == 1) {
+                        if (top >= 6) nw::shi(102, top - 6);
+                        else w[b] = 0;
+                    } else if (md != 3 && inside(mx, my, cx + cw - 41, cy + 6, 16, 14) == 1) {
                         if (md == 2) w[b + 1] = 0;
                         else w[b + 1] = 2;
-                    } else if (inside(mx, my, cx + cw - 98, cy + 8, 26, 22) == 1) {
+                    } else if (md != 3 && inside(mx, my, cx + cw - 57, cy + 6, 16, 14) == 1) {
                         w[b + 10] = 1;
-                    } else if (inside(mx, my, cx + cw - 128, cy + 8, 26, 22) == 1) {
-                        if (md == 3) w[b + 1] = 0;
-                        else w[b + 1] = 3;
                     } else {
                         rl = 0;
                         rr = 0;
                         rt = 0;
                         rb = 0;
-                        if (md == 0) {
+                        if (md == 0 && top < 6) {
                             if (mx <= cx + 5) rl = 1;
                             if (mx >= cx + cw - 5) rr = 1;
                             if (my <= cy + 5) rt = 1;
@@ -1192,7 +1819,7 @@
                             h0 = ch;
                             sx = mx;
                             sy = my;
-                        } else if (inside(mx, my, cx, cy, cw - 134, 34) == 1) {
+                        } else if (md != 3 && inside(mx, my, cx, cy, cw - 60, 26) == 1) {
                             if (md == 0) {
                                 act = 1;
                                 aid = top;
@@ -1201,14 +1828,12 @@
                             }
                         } else {
                             // ---- clicks inside the window ----
-                            if (top == 0) {
-                                if (inside(mx, my, cx + cw - 34, cy + 42, 20, ch - 104) == 1) {
-                                    act = 3;
-                                    aid = 0;
-                                }
-                            }
-                            if (top == 1) {
+                            if (top == 1 && w[39] == 0) {
                                 if (inside(mx, my, cx + 24, cy + 80, 92, 28) == 1) {
+                                    if (strcmp(nw::fs_path(), "/") == 0) {
+                                        w[b + 15] = 1;
+                                        w[b + 16] = nw::shi(121, 0);
+                                    }
                                     nw::fs_up();
                                     w[b + 12] = 99;
                                     w[b + 13] = 0;
@@ -1245,6 +1870,11 @@
                                     w[b + 13] = 0;
                                     w[b + 14] = 0;
                                 }
+                                if (inside(mx, my, cx + 24, cy + 262, 150, 24) == 1) {
+                                    w[b + 15] = 1;
+                                    w[b + 16] = nw::shi(121, 0);
+                                    w[b + 13] = 0;
+                                }
                                 rows = (ch - 184 - 24) / 23;
                                 if (mx >= cx + 198 && mx <= cx + cw - 24 && my >= cy + 184 && my < cy + 184 + rows * 23) {
                                     j = w[b + 14] + (my - cy - 184) / 23;
@@ -1260,6 +1890,48 @@
                                         }
                                     }
                                 }
+                            } else if (top == 1 && w[39] == 2) {
+                                j = nw::shi(146, (mx + 4096) * 65536 + my + 4096);
+                                if (j == 100) {
+                                    w[b + 15] = 1;
+                                    w[b + 16] = nw::shi(121, 0);
+                                    w[b + 13] = 0;
+                                } else if (j > 0) {
+                                    req = j;
+                                }
+                            } else if (top == 1) {
+                                if (inside(mx, my, cx + cw - 124, cy + 34, 100, 24) == 1) {
+                                    w[b + 16] = nw::shi(121, 0);
+                                    w[b + 13] = 0;
+                                }
+                                j = 0;
+                                while (j < w[b + 16]) {
+                                    if (inside(mx, my, cx + 20, cy + 72 + j * 68, cw - 40, 64) == 1 && cy + 134 + j * 68 <= cy + ch - 12) {
+                                        if (nw::shi(144, j) == 1) {
+                                            w[b + 15] = 2;
+                                        } else if (nw::shi(123, j) == 1) {
+                                            nw::fs_enter("/");
+                                            w[b + 15] = 0;
+                                            w[b + 12] = 99;
+                                            w[b + 13] = 0;
+                                            w[b + 14] = 0;
+                                        } else {
+                                            w[b + 13] = 2;
+                                        }
+                                    }
+                                    j = j + 1;
+                                }
+                            }
+                            if (top == 5) {
+                                if (inside(mx, my, cx + 12, cy + 30, 110, 24) == 1) w[b + 12] = 0;
+                                else if (inside(mx, my, cx + 124, cy + 30, 110, 24) == 1) w[b + 12] = 1;
+                                else if (w[b + 12] == 0 && my >= cy + 56) {
+                                    j = nw::shi(152, (mx + 4096) * 65536 + my + 4096);
+                                    if (j > 0) w[j * 24] = 0;
+                                }
+                            }
+                            if (top == 2 && my >= cy + 24) {
+                                nw::shi(141, (mx + 4096) * 65536 + my + 4096);
                             }
                             if (top == 3) {
                                 cp = pad_hit(mx, my, cx + 16, cy + 146, (cw - 32) / 4, (ch - 160) / 4);
@@ -1275,12 +1947,68 @@
                     }
                 } else {
                     menu = 0;
-                    j = 0;
-                    while (j < 6) {
-                        if (inside(mx, my, 16, 18 + j * 88, 76, 84) == 1) req = j;
-                        j = j + 1;
+                    held = desk_hit(mx, my);
+                    if (held >= 0) {
+                        grabx = mx - dpos(held, 0);
+                        graby = my - dpos(held, 1);
+                        pressx = mx;
+                        pressy = my;
+                        moved = 0;
                     }
                 }
+            }
+        }
+
+        // ---- a desktop icon: dragged, or clicked to open ----
+        if (held >= 0) {
+            if (btn == 1) {
+                if (mx - pressx > 4 || pressx - mx > 4 || my - pressy > 4 || pressy - my > 4) moved = 1;
+                if (moved == 1 && (mx != lmx || my != lmy)) dirty = 1;
+            } else {
+                if (moved == 1) {
+                    nx = clampi(mx - grabx, 0, 1216);
+                    ny = clampi(my - graby, 0, 640);
+                    nw::shi(132, held * 16777216 + nx * 4096 + ny);
+                } else {
+                    j = nw::shi(133, held);
+                    if (j == 100) { req = 1; cview = 1; }
+                    else if (j == 1) { req = 1; cview = 0; }
+                    else if (j > 0) req = j;
+                }
+                held = -1;
+                dirty = 1;
+                chg = 1;
+            }
+        }
+
+        // ---- the wheel goes to the window under the pointer ----
+        wheel = nw::shi(124, 0);
+        if (wheel != 0) {
+            wheel = clampi(wheel, -100, 100);
+            top = -1;
+            tz = 0;
+            j = 0;
+            while (j < 18) {
+                b = j * 24;
+                if (w[b] == 1 && w[b + 10] == 0 && w[b + 11] > tz) {
+                    if (inside(mx, my, w[b + 6], w[b + 7], w[b + 8], w[b + 9]) == 1) {
+                        top = j;
+                        tz = w[b + 11];
+                    }
+                }
+                j = j + 1;
+            }
+            if (top >= 6) nw::shi(125, ((top - 6) / 2) * 256 + wheel + 128);
+            if (top == 2) { nw::shi(143, wheel + 128); dirty = 1; chg = 1; }
+            if (top == 1) {
+                if (w[39] == 2) nw::shi(147, wheel + 128);
+                if (w[39] == 0) {
+                    n = nw::fs_count() - (w[33] - 184 - 24) / 23;
+                    if (n < 0) n = 0;
+                    w[38] = clampi(w[38] - wheel * 3, 0, n);
+                }
+                dirty = 1;
+                chg = 1;
             }
         }
 
@@ -1324,23 +2052,12 @@
                 if (nhh < mh) nhh = mh;
             }
             if (nww > 1280) nww = 1280;
-            if (nhh > 680) nhh = 680;
+            if (nhh > 692) nhh = 692;
             w[b + 2] = nx;
             w[b + 3] = ny;
             w[b + 4] = nww;
             w[b + 5] = nhh;
         }
-        if (act == 3) {
-            rows = trows(w[9]);
-            n = nw::shi(0, 0);
-            mxs = n - rows;
-            if (mxs > 0) {
-                dy = w[9] - 116;
-                dx = clampi(my - (w[7] + 48), 0, dy);
-                w[12] = mxs - (dx * mxs) / dy;
-            }
-        }
-
         // ---- keyboard ----
         if (key != 0) {
             dirty = 1;
@@ -1348,6 +2065,7 @@
             if (ctx != 0 && key == 255) {
                 ctx = 0;
                 ctx_sub = 0;
+                key = 0;                // Esc closed the menu, not the window
             }
             if (key == 276) {
                 if (foc >= 0) {
@@ -1356,46 +2074,24 @@
                     else w[b + 1] = 3;
                 }
             }
-            if (key == 263) menu = 1 - menu;
-            if (key == 255) {
+            if (pop != 0 && key == 255) pop = 0;
+            if (pop == 1 && key == 259) nw::shi(116, clampi(nw::shi(115, 0) + 5, 0, 100));
+            if (pop == 1 && key == 260) nw::shi(116, clampi(nw::shi(115, 0) - 5, 0, 100));
+            if (key == 263) {
+                pop = 0;
+                menu = 1 - menu;
+                sub = -1;
+            }
+            if (foc >= 6 && menu == 0 && ctx == 0 && pop == 0 && key != 263 && key != 276)
+                nw::shi(103, ((foc - 6) / 2) * 2097152 + key);
+            if (key == 255 && pop == 0 && ((foc < 6 && foc != 2) || menu == 1)) {
                 if (menu == 1) {
                     menu = 0;
                 } else if (foc >= 0) {
                     w[foc * 24] = 0;
                 }
             }
-            if (foc == 0) {
-                rows = trows(w[9]);
-                if (key >= 32 && key <= 126) {
-                    if (nw::shi(3, 0) < tcols(w[8]) - 14) nw::shi(4, key);
-                    w[12] = 0;
-                }
-                if (key == 257) nw::shi(5, 0);
-                if (key == 261) nw::shi(14, 0);
-                if (key == 262) nw::shi(15, 0);
-                if (key == 283) nw::shi(16, 0);
-                if (key == 256) {
-                    r = nw::shi(6, 0);
-                    w[12] = 0;
-                    if (r == 10) req = 3;
-                    if (r == 11) {
-                        ename = nw::shs(2, 0);
-                        ldreq = 1;
-                        req = 2;
-                    }
-                    if (r == 12) req = 1;
-                    if (r == 13) req = 4;
-                    if (r == 14) w[0] = 0;
-                    if (r == 15) req = 5;
-                }
-                if (key == 259) nw::shi(7, 0);
-                if (key == 260) nw::shi(8, 0);
-                if (key == 280) w[12] = w[12] + rows - 1;
-                if (key == 281) w[12] = w[12] - rows + 1;
-                if (key == 278) w[12] = 100000;
-                if (key == 279) w[12] = 0;
-            }
-            if (foc == 1) {
+            if (foc == 1 && w[39] == 0) {
                 n = nw::fs_count();
                 rows = (w[33] - 184 - 24) / 23;
                 if (key == 259) {
@@ -1418,30 +2114,10 @@
                     w[38] = 0;
                 }
             }
-            if (foc == 2) {
-                if (key == 19) nw::buf_save(ename);
-                if (key == 256) {
-                    if (nw::buf_len() < 3900) {
-                        nw::buf_put(10);
-                        w[60] = w[60] + 1;
-                        w[61] = 0;
-                    }
-                }
-                if (key == 257) {
-                    nw::buf_back();
-                    if (w[61] > 0) {
-                        w[61] = w[61] - 1;
-                    } else if (w[60] > 1) {
-                        w[60] = w[60] - 1;
-                        w[61] = 0;
-                    }
-                }
-                if (key >= 32 && key <= 126) {
-                    if (nw::buf_len() < 3900) {
-                        nw::buf_put(key);
-                        w[61] = w[61] + 1;
-                    }
-                }
+            if (foc == 2 && menu == 0 && ctx == 0 && pop == 0 && key != 263 && key != 276) nw::shi(142, key);
+            if (foc == 5 && w[132] == 0 && menu == 0 && ctx == 0 && pop == 0) {
+                j = nw::shi(153, key);
+                if (j > 0) w[j * 24] = 0;
             }
             if (foc == 3) {
                 digit = key - 48;
@@ -1534,19 +2210,8 @@
                     w[37] = 0;
                     w[38] = 0;
                 } else {
-                    nf = nw::fs_nwo_gui(j);
-                    if (nf == 1) {
-                        nw::run_embedded(nw::fs_name(j));
-                    } else if (nf == 0) {
-                        nw::term_run(nw::fs_name(j));
-                        req = 0;
-                    } else if (nw::fs_size(j) > 4096) {
-                        w[37] = 1;
-                    } else {
-                        ename = nw::fs_name(j);
-                        ldreq = 1;
-                        req = 2;
-                    }
+                    j = nw::shi(137, j);
+                    if (j > 0) req = j;
                 }
             }
             dirty = 1;
@@ -1554,6 +2219,11 @@
         }
 
         // ---- open / focus an application ----
+        if (req == 0) {
+            nw::shi(109, 0);
+            menu = 0;
+            req = -1;
+        }
         if (req >= 0) {
             b = req * 24;
             menu = 0;
@@ -1571,67 +2241,143 @@
                     w[b + j] = 0;
                     j = j + 1;
                 }
-                if (req == 1) w[b + 12] = 99;
+                if (req == 1) {
+                    w[b + 12] = 99;
+                    w[b + 15] = 1;
+                    w[b + 16] = nw::shi(121, 0);
+                }
                 if (req == 3) w[b + 15] = 1;
-                if (req == 0) {
-                    if (nw::shi(0, 0) <= 1) nw::shi(11, 0);
-                }
-                if (req == 2) {
-                    if (ldreq == 0) ename = "note.txt";
-                    ldreq = 1;
-                }
             }
-            if (req == 2) {
-                if (ldreq == 1) {
-                    nw::buf_load(ename);
-                    w[b + 12] = 1;
-                    w[b + 13] = nw::buf_len();
-                    if (w[b + 13] > 100) w[b + 13] = 100;
-                }
+            // which page of Computer a desktop icon asked for
+            if (req == 1 && cview >= 0) {
+                w[b + 15] = cview;
+                w[b + 12] = 99;
+                w[b + 13] = 0;
+                w[b + 14] = 0;
+                if (cview == 1) w[b + 16] = nw::shi(121, 0);
+                cview = -1;
             }
             w[b + 10] = 0;
             zc = zc + 1;
             w[b + 11] = zc;
             req = -1;
-            ldreq = 0;
         }
-        // ---- terminal scroll limits ----
-        if (w[0] == 1) {
-            rows = trows(w[9]);
-            mxs = nw::shi(0, 0) - rows;
-            if (mxs < 0) mxs = 0;
-            if (w[12] > mxs) w[12] = mxs;
-            if (w[12] < 0) w[12] = 0;
+        // ---- the volume slider follows the pointer ----
+        if (sliding == 1) {
+            if (btn == 1) {
+                j = clampi((644 - my) * 100 / 108, 0, 100);
+                if (j != nw::shi(115, 0)) {
+                    nw::shi(116, j);
+                    dirty = 1;
+                    chg = 0;
+                }
+            } else {
+                sliding = 0;
+                nw::shi(117, 0);
+            }
         }
+        if (nw::shi(114, 0) == 1) running = 0;
 
         // ---- periodic refresh (clock, monitor) ----
         tick = tick + 1;
-        if (tick >= 240) {
+        if (tick >= 120) {
             tick = 0;
-            dirty = 1;
-        }
-        if (w[120] == 1) {
-            if (w[130] == 0) {
-                if (tick - (tick / 12) * 12 == 0) dirty = 1;
+            j = nw::uptime_sec();
+            if (j != lastsec) {
+                lastsec = j;
+                if (w[120] == 1 || pop == 2 || j - (j / 20) * 20 == 0) dirty = 1;
+                if (nw::shi(120, 0) != furry) {
+                    furry = nw::shi(120, 0);
+                    dirty = 1;
+                }
             }
         }
-        // Cursor movement is handled by the framebuffer overlay below.
-        // Only button transitions require a full scene redraw.
+        // hovering redraws menus
+        if (menu == 1 && (mx != lmx || my != lmy)) {
+            dirty = 1;
+            j = menu_hit(mx, my);
+            // moving right means heading into the open folder: keep it
+            if (j >= 0 && (sub < 0 || mx <= lmx)) {
+                if (j <= 1) sub = j;
+                else sub = -1;
+            }
+        }
         if (btn != lastbtn) dirty = 1;
+
+        // the focused window may have changed above
+        foc = -1;
+        fz = 0;
+        i = 0;
+        while (i < 18) {
+            b = i * 24;
+            if (w[b] == 1 && w[b + 10] == 0 && w[b + 11] > fz) {
+                fz = w[b + 11];
+                foc = i;
+            }
+            i = i + 1;
+        }
+
+        // ---- the pointer of the focused program ----
+        if (foc >= 6 && menu == 0 && ctx == 0 && pop == 0 && act == 0) {
+            b = foc * 24;
+            cx = w[b + 6];
+            cy = w[b + 7];
+            nww = crect(foc, cx, cy, w[b + 8], w[b + 9], w[b + 1], 2);
+            nhh = crect(foc, cx, cy, w[b + 8], w[b + 9], w[b + 1], 3);
+            nx = crect(foc, cx, cy, w[b + 8], w[b + 9], w[b + 1], 0);
+            ny = crect(foc, cx, cy, w[b + 8], w[b + 9], w[b + 1], 1);
+            nw::shi(104, (nx + 4096) * 65536 + ny + 4096);
+            nw::shi(105, nww * 65536 + nhh);
+            nw::shi(108, (foc - 6) * 2 + inside(mx, my, nx, ny, nww, nhh));
+        } else {
+            nw::shi(108, -1);
+        }
+
+        // ---- a program showed a new picture: update just that window ----
+        if (mask != 0 && dirty == 0) {
+            s = 0;
+            j = mask;
+            while (s < 12) {
+                if (j - (j / 2) * 2 == 1) {
+                    i = 6 + s;
+                    b = i * 24;
+                    if (w[b] == 1 && w[b + 10] == 0) {
+                        // is anything on top of it?
+                        blocked = menu + ctx + pop;
+                        k = 1;
+                        while (k < 18) {
+                            r = k * 24;
+                            if (k != i && w[r] == 1 && w[r + 10] == 0 && w[r + 11] > w[b + 11]) {
+                                if (w[r + 6] < w[b + 6] + w[b + 8] && w[b + 6] < w[r + 6] + w[r + 8] &&
+                                    w[r + 7] < w[b + 7] + w[b + 9] && w[b + 7] < w[r + 7] + w[r + 9])
+                                    blocked = 1;
+                            }
+                            k = k + 1;
+                        }
+                        if (blocked == 0) blit_window(i, w[b + 6], w[b + 7], w[b + 8], w[b + 9], w[b + 1], 107);
+                        else dirty = 1;
+                    }
+                }
+                j = j / 2;
+                s = s + 1;
+            }
+        } else if (mask != 0) {
+            dirty = 1;
+        }
 
         // ---- draw ----
         if (dirty == 1 && chg == 1) {
             chg = 0;
         } else if (dirty == 1) {
-            if (mzv == 0) call desk(theme);
+            if (mzv == 0) desk(held * moved + moved - 1, mx - grabx, my - graby);
             last = 0;
             if (mzv > 0) last = mzv - 1;
             pss = 0;
-            while (pss < 6) {
+            while (pss < 18) {
                 best = -1;
                 bz = 1000000000;
-                i = 0;
-                while (i < 6) {
+                i = 1;
+                while (i < 18) {
                     b = i * 24;
                     if (w[b] == 1) {
                         if (w[b + 10] == 0) {
@@ -1646,7 +2392,7 @@
                     i = i + 1;
                 }
                 if (best < 0) {
-                    pss = 7;
+                    pss = 19;
                 } else {
                     b = best * 24;
                     cx = w[b + 6];
@@ -1655,45 +2401,92 @@
                     ch = w[b + 9];
                     act2 = 0;
                     if (best == foc) act2 = 1;
-                    if (best == 0) ttl = "NwOS Terminal";
-                    if (best == 1) ttl = "File Manager";
-                    if (best == 2) ttl = "Text Editor";
+                    if (best == 1) ttl = "Computer";
+                    if (best == 2) ttl = nw::shs(111, 0);
                     if (best == 3) ttl = "Calculator";
-                    if (best == 4) ttl = "System Settings";
-                    if (best == 5) ttl = "System Monitor";
-                    call chrome(theme, cx, cy, cw, ch, ttl, act2, w[b + 1]);
-                    if (best == 0) call term_draw(theme, cx, cy, cw, ch, w[b + 12]);
-                    if (best == 1) call files_draw(theme, cx, cy, cw, ch, w[b + 12], w[b + 13], w[b + 14]);
-                    if (best == 2) call edit_draw(theme, cx, cy, cw, ch, ename, w[b + 12], w[b + 13]);
-                    if (best == 3) call calc_draw(theme, cx, cy, cw, ch, w[b + 12], w[b + 16]);
-                    if (best == 4) call set_draw(theme, cx, cy, cw, ch);
-                    if (best == 5) call mon_draw(theme, cx, cy, cw, ch);
+                    if (best == 4) ttl = "Settings";
+                    if (best == 5) ttl = "Task Manager";
+                    if (best >= 6) ttl = nw::shs(100, (best - 6) / 2);
+                    if (w[b + 1] == 3 && best >= 6) {
+                        nw::rect(0, 0, 1280, 720, 0x00000000);
+                    } else {
+                        chrome(theme, cx, cy, cw, ch, ttl, act2, w[b + 1], best);
+                    }
+                    if (best == 1) {
+                        if (w[b + 15] == 1) disks_draw(theme, cx, cy, cw, ch, w[b + 16], w[b + 13]);
+                        else if (w[b + 15] == 2) kernel_page(145, cx, cy, cw, ch);
+                        else files_draw(theme, cx, cy, cw, ch, w[b + 12], w[b + 13], w[b + 14]);
+                    }
+                    if (best == 2) kernel_page(140, cx, cy, cw, ch);
+                    if (best == 3) calc_draw(theme, cx, cy, cw, ch, w[b + 12], w[b + 16]);
+                    if (best == 4) set_draw(theme, cx, cy, cw, ch);
+                    if (best == 5) taskman_draw(theme, cx, cy, cw, ch, w[b + 12], w[24] + w[48] * 2 + w[72] * 4 + w[96] * 8);
+                    if (best >= 6) {
+                        if (w[b + 1] != 3) nw::rect(cx + 4, cy + 24, cw - 8, ch - 28, 0x00000000);
+                        blit_window(best, cx, cy, cw, ch, w[b + 1], 106);
+                    }
                     last = bz;
                     pss = pss + 1;
                 }
             }
             if (fs == 0) {
-                ts = 0;
-                p = 1;
+                taskbar_base(menu);
+                taskpins = nw::shi(160, 0);
                 i = 0;
-                while (i < 6) {
-                    b = i * 24;
-                    st = 0;
-                    if (w[b] == 1) {
-                        st = 1;
-                        if (w[b + 10] == 1) st = 3;
-                        else if (i == foc) st = 2;
-                    }
-                    ts = ts + st * p;
-                    p = p * 4;
+                while (i < taskpins) {
+                    pin_kind = nw::shi(161, i);
+                    j = nw::shi(166, i);
+                    k = 0;
+                    if (j >= 0 && j == foc) k = 1;
+                    task_pin_button(70 + i * 44, pin_kind, k, task_drag == i && btn == 1);
                     i = i + 1;
                 }
-                call taskbar(theme, ts, menu);
-                if (menu == 1) call startmenu(theme);
+                n = 0;
+                j = 1;
+                while (j < 18) {
+                    if (w[j * 24] == 1 && nw::shi(165, j) == 0) n = n + 1;
+                    j = j + 1;
+                }
+                bw = 150;
+                if (n > 0) {
+                    bw = (1120 - (70 + taskpins * 44) - 6) / n;
+                    if (bw > 150) bw = 150;
+                }
+                k = 0;
+                j = 1;
+                while (j < 18) {
+                    b = j * 24;
+                    if (w[b] == 1 && nw::shi(165, j) == 0) {
+                        if (j == 1) ttl = "Computer";
+                        if (j == 2) ttl = "Notepad";
+                        if (j == 3) ttl = "Calculator";
+                        if (j == 4) ttl = "Settings";
+                        if (j == 5) ttl = "Tasks";
+                        if (j >= 6) ttl = nw::shs(100, (j - 6) / 2);
+                        i = 0;
+                        if (j == foc) i = 1;
+                        task_button(70 + taskpins * 44 + k * bw, bw - 3, j, ttl, i);
+                        k = k + 1;
+                    }
+                    j = j + 1;
+                }
+                if (menu == 0 && ctx == 0 && my >= 696 && my < 720) {
+                    if (mx >= 70 && mx < 70 + taskpins * 44) {
+                        nw::rect(82, 670, 252, 18, 0x00FFFFE1);
+                        nw::text(88, 675, 0x00000000, "Drag to move / right-click to unpin");
+                    } else if (mx >= 70 + taskpins * 44 && mx < 1120) {
+                        nw::rect(82, 670, 194, 18, 0x00FFFFE1);
+                        nw::text(88, 675, 0x00000000, "Right-click an app to pin it");
+                    }
+                }
+                if (menu == 1) startmenu(theme, sub);
+                if (pop == 1) volume_draw();
+                if (pop == 2) calendar_draw(shown);
+                if (pop == 3) network_draw();
             }
-            if (ctx == 1) call ctx_draw(theme, ctx_x, ctx_y, 1, ctx_sub);
-            if (ctx == 2) call ctx_draw(theme, ctx_x, ctx_y, 2, ctx_sub);
-            if (w[0] == 1) nw::shi(13, 0);
+            if (ctx == 1) ctx_draw(theme, ctx_x, ctx_y, 1, ctx_sub);
+            if (ctx == 2) ctx_draw(theme, ctx_x, ctx_y, 2, ctx_sub);
+            if (ctx >= 3) desk_menu(ctx_x, ctx_y, ctx, ctx_flags);
             nw::flush();
             dirty = 0;
         }

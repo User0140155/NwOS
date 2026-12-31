@@ -5,6 +5,7 @@
 #include "image/img_decoder.h"
 #include "utf8.h"
 #include "memory/mmu.h"
+#include "desk/desk.h"
 
 #define NW_IMAGE_TRANSPARENT_VALUE NW_IMAGE_TRANSPARENT
 
@@ -64,22 +65,45 @@ static int fb_cursor_y = 0;
 static int fb_mouse_user = 1;
 static int fb_mouse_program = 1;
 
+/* Software cursor drawn straight into the backbuffer: no XOR overlay on the
+   hardware framebuffer, so programs that present every frame never flicker. */
+#define FB_SW_CURSOR_SCALE 2
+#define FB_SW_CURSOR_W (FB_CURSOR_SRC_WIDTH * FB_SW_CURSOR_SCALE)
+#define FB_SW_CURSOR_H (FB_CURSOR_SRC_HEIGHT * FB_SW_CURSOR_SCALE)
+static uint32_t fb_sw_cursor_save[FB_CURSOR_SAVE_LIMIT * FB_CURSOR_SAVE_LIMIT];
+static int fb_sw_cursor_valid = 0;
+static int fb_sw_cursor_x0 = 0, fb_sw_cursor_y0 = 0;
+static int fb_sw_cursor_x1 = 0, fb_sw_cursor_y1 = 0;
+
 static void fb_cursor_restore(void);
+static void fb_sw_cursor_restore(void);
+
+/* NwDesk: while a window program runs, drawing goes into its own surface. */
+static int fb_virtual = 0;
+static int fb_white_arrow = 0;
 
 /* Anything drawn straight to the screen must first lift the pointer, or the
    saved background would later overwrite the new pixels. */
 static inline void fb_cursor_guard(int x0, int y0, int x1, int y1)
 {
+    if (fb_virtual) return;
     if (fb_cursor_valid && !fb_back_active &&
         x0 < fb_cursor_save_x + fb_cursor_save_w && x1 > fb_cursor_save_x &&
         y0 < fb_cursor_save_y + fb_cursor_save_h && y1 > fb_cursor_save_y)
         fb_cursor_restore();
+    if (fb_sw_cursor_valid && fb_back_active &&
+        x0 < fb_sw_cursor_x1 && x1 > fb_sw_cursor_x0 &&
+        y0 < fb_sw_cursor_y1 && y1 > fb_sw_cursor_y0)
+        fb_sw_cursor_restore();
 }
 
 static inline void fb_cursor_lift(void)
 {
+    if (fb_virtual) return;
     if (fb_cursor_valid && !fb_back_active)
         fb_cursor_restore();
+    if (fb_sw_cursor_valid && fb_back_active)
+        fb_sw_cursor_restore();
 }
 
 extern unsigned long long timer_us(void);
@@ -324,6 +348,7 @@ int fb_set_mode(uint32_t width, uint32_t height)
 
 int fb_set_canvas_mode(uint32_t width, uint32_t height)
 {
+    if (fb_virtual) return 1;
     if (!fb_is_available() || !width || !height || fb_back_active)
         return 0;
 
@@ -368,9 +393,12 @@ uint32_t fb_get_height(void)
 void fb_clear(uint32_t color) {
     if (!fb_addr) return;
 
-    if (!fb_back_active) {
+    if (fb_virtual) {
+    } else if (!fb_back_active) {
         fb_cursor_valid = 0;
         fb_cursor_enabled = 0;
+    } else {
+        fb_sw_cursor_restore();
     }
 
     color = fb_pack_rgb(color);
@@ -711,6 +739,7 @@ void fb_set_backbuffer_enabled(int enabled)
 }
 
 void fb_backbuffer_begin(void) {
+    if (fb_virtual) return;
     if (!fb_back_enabled || fb_back_active || !fb_addr)
         return;
 
@@ -726,6 +755,7 @@ void fb_backbuffer_begin(void) {
 }
 
 void fb_backbuffer_end(void) {
+    if (fb_virtual) return;
     if (!fb_back_active)
         return;
 
@@ -735,10 +765,12 @@ void fb_backbuffer_end(void) {
     fb_height = fb_hw_height;
     fb_back_active = 0;
     fb_cursor_valid = 0;
+    fb_sw_cursor_valid = 0;
 }
 
 int fb_subsurface_begin(int x, int y, int w, int h)
 {
+    if (fb_virtual) return 0;
     if (fb_sub_active || !fb_back_active || !fb_addr || w <= 0 || h <= 0)
         return 0;
 
@@ -844,6 +876,8 @@ int fb_read_rgb(int x, int y, unsigned int w, unsigned int h, uint8_t* rgb)
 {
     if (!fb_addr || !w || !h || !rgb)
         return 0;
+
+    fb_cursor_lift();   /* saved pictures must not contain the mouse pointer */
     if (x < 0 || y < 0 || w > fb_width || h > fb_height)
         return 0;
     if ((unsigned int)x + w > fb_width || (unsigned int)y + h > fb_height)
@@ -912,6 +946,32 @@ static const uint8_t cursor_shape[FB_CURSOR_SRC_HEIGHT][FB_CURSOR_SRC_WIDTH] = {
     {0,0,0,0,0,0,0,0,0,0,1},
 };
 
+/* The Windows 98 arrow: 1 = black outline, 2 = white. */
+static const char* const fb_arrow98[19] = {
+    "1", "11", "121", "1221", "12221", "122221", "1222221", "12222221",
+    "122222221", "1222222221", "12222211111", "1221221", "121 1221",
+    "11  1221", "1    1221", "     1221", "      1221", "      1221", "       11"
+};
+#define FB_ARROW_W 11
+#define FB_ARROW_H 19
+
+static int fb_arrow_at(int sx, int sy)
+{
+    const char* row;
+    if (sx < 0 || sy < 0 || sx >= FB_ARROW_W || sy >= FB_ARROW_H) return 0;
+    row = fb_arrow98[sy];
+    for (int i = 0; i < sx; i++)
+        if (!row[i]) return 0;
+    return row[sx] == '1' ? 1 : row[sx] == '2' ? 2 : 0;
+}
+
+void fb_set_white_arrow(int on)
+{
+    fb_cursor_restore();
+    fb_white_arrow = on != 0;
+    fb_cursor_enabled = 0;
+}
+
 static void fb_cursor_restore(void)
 {
     if (!fb_cursor_valid || !fb_hw_addr)
@@ -935,6 +995,14 @@ static void fb_cursor_draw_overlay(void)
         !fb_hw_width || !fb_hw_height)
         return;
 
+    if (fb_white_arrow)
+    {
+        x0 = fb_floor_mul_div(fb_cursor_x, fb_hw_width, fb_width);
+        y0 = fb_floor_mul_div(fb_cursor_y, fb_hw_height, fb_height);
+        x1 = x0 + FB_ARROW_W;
+        y1 = y0 + FB_ARROW_H;
+    }
+    else
     {
         int left = fb_cursor_x - FB_CURSOR_HOT_X * FB_CURSOR_SCALE;
         int top  = fb_cursor_y - FB_CURSOR_HOT_Y * FB_CURSOR_SCALE;
@@ -979,13 +1047,77 @@ static void fb_cursor_draw_overlay(void)
             if (sx >= FB_CURSOR_SRC_WIDTH) sx = FB_CURSOR_SRC_WIDTH - 1;
 
             fb_cursor_save[save_y * fb_cursor_save_w + save_x] = row[px];
-            if (cursor_shape[sy][sx]) row[px] ^= 0x00FFFFFFu;
+            if (fb_white_arrow)
+            {
+                int dot = fb_arrow_at(px - x0, py - y0);
+                if (dot) row[px] = fb_pack_rgb(dot == 1 ? 0x000000 : 0xFFFFFF);
+            }
+            else if (cursor_shape[sy][sx]) row[px] ^= 0x00FFFFFFu;
         }
     }
     fb_cursor_valid = 1;
 }
 
+static void fb_sw_cursor_restore(void)
+{
+    if (!fb_sw_cursor_valid || !fb_back_active)
+        return;
+
+    for (int py = fb_sw_cursor_y0; py < fb_sw_cursor_y1; ++py) {
+        uint32_t* row = fb_backbuffer_pixels + (uint64_t)py * fb_width;
+        for (int px = fb_sw_cursor_x0; px < fb_sw_cursor_x1; ++px) {
+            row[px] = fb_sw_cursor_save[(py - fb_sw_cursor_y0) *
+                                        (fb_sw_cursor_x1 - fb_sw_cursor_x0) +
+                                        (px - fb_sw_cursor_x0)];
+        }
+    }
+    fb_sw_cursor_valid = 0;
+}
+
+/* Draw an arrow cursor into the logical backbuffer. The pixels underneath are
+   saved and restored on the next move or draw, so there are no trails. */
+void fb_cursor_draw_back(int x, int y)
+{
+    if (fb_virtual || !fb_back_active || !fb_width || !fb_height)
+        return;
+
+    fb_sw_cursor_restore();
+
+    int left = x - FB_CURSOR_HOT_X * FB_SW_CURSOR_SCALE;
+    int top = y - FB_CURSOR_HOT_Y * FB_SW_CURSOR_SCALE;
+    int x0 = left < 0 ? 0 : left;
+    int y0 = top < 0 ? 0 : top;
+    int x1 = left + FB_SW_CURSOR_W;
+    int y1 = top + FB_SW_CURSOR_H;
+    if (x1 > (int)fb_width) x1 = (int)fb_width;
+    if (y1 > (int)fb_height) y1 = (int)fb_height;
+    if (x1 <= x0 || y1 <= y0) return;
+
+    int w = x1 - x0;
+    for (int py = y0; py < y1; ++py) {
+        uint32_t* row = fb_backbuffer_pixels + (uint64_t)py * fb_width;
+        int sy = (py - top) / FB_SW_CURSOR_SCALE;
+        if (sy < 0) sy = 0;
+        if (sy >= FB_CURSOR_SRC_HEIGHT) sy = FB_CURSOR_SRC_HEIGHT - 1;
+        for (int px = x0; px < x1; ++px) {
+            int sx = (px - left) / FB_SW_CURSOR_SCALE;
+            if (sx < 0) sx = 0;
+            if (sx >= FB_CURSOR_SRC_WIDTH) sx = FB_CURSOR_SRC_WIDTH - 1;
+            uint32_t* dst = row + px;
+            fb_sw_cursor_save[(py - y0) * w + (px - x0)] = *dst;
+            if (cursor_shape[sy][sx]) *dst ^= 0x00FFFFFFu;
+        }
+    }
+
+    fb_sw_cursor_x0 = x0;
+    fb_sw_cursor_y0 = y0;
+    fb_sw_cursor_x1 = x1;
+    fb_sw_cursor_y1 = y1;
+    fb_sw_cursor_valid = 1;
+}
+
 void fb_present(void) {
+    if (fb_virtual) { desk_task_present(); return; }
     if (!fb_back_active || !fb_physical || !fb_hw_addr ||
         !fb_hw_width || !fb_hw_height || !fb_width || !fb_height)
         return;
@@ -1040,17 +1172,20 @@ void fb_present(void) {
 }
 
 void fb_hide_cursor(void) {
+    if (fb_virtual) return;
     fb_cursor_restore();
     fb_cursor_enabled = 0;
 }
 
 /* "mouse -cursor = false" (user) and MouseCursor(0) (a HolyC program). */
 void fb_set_mouse_visible(int visible) {
+    if (fb_virtual) return;
     fb_mouse_user = visible != 0;
     if (!fb_mouse_user) fb_hide_cursor();
 }
 
 void fb_set_program_mouse(int visible) {
+    if (fb_virtual) return;
     fb_mouse_program = visible != 0;
     if (!fb_mouse_program) fb_hide_cursor();
 }
@@ -1058,6 +1193,7 @@ void fb_set_program_mouse(int visible) {
 int fb_mouse_visible(void) { return fb_mouse_user; }
 
 void fb_draw_cursor(int x, int y) {
+    if (fb_virtual) return;
     if (!fb_hw_addr || !fb_width || !fb_height ||
         !fb_mouse_user || !fb_mouse_program)
         return;
@@ -1873,4 +2009,103 @@ void fb_blit_scaled(const uint32_t* src, int w, int h)
         for (uint32_t x = 0; x < fb_width; x++)
             dst[x] = row[x];
     }
+    if (fb_virtual) desk_task_present();    /* a whole frame was drawn */
+}
+
+/* ---------- NwDesk surfaces -------------------------------------------- */
+
+static struct {
+    uint32_t* addr;
+    uint32_t pitch, width, height;
+    int back;
+} fb_main_state;
+
+void fb_virtual_target(uint32_t* pixels, uint32_t w, uint32_t h)
+{
+    fb_addr = pixels;
+    fb_pitch = w * 4u;
+    fb_width = w;
+    fb_height = h;
+}
+
+void fb_virtual_enter(uint32_t* pixels, uint32_t w, uint32_t h)
+{
+    fb_main_state.addr = fb_addr;
+    fb_main_state.pitch = fb_pitch;
+    fb_main_state.width = fb_width;
+    fb_main_state.height = fb_height;
+    fb_main_state.back = fb_back_active;
+    fb_virtual = 1;
+    fb_back_active = 0;
+    fb_virtual_target(pixels, w, h);
+}
+
+void fb_virtual_leave(void)
+{
+    fb_addr = fb_main_state.addr;
+    fb_pitch = fb_main_state.pitch;
+    fb_width = fb_main_state.width;
+    fb_height = fb_main_state.height;
+    fb_back_active = fb_main_state.back;
+    fb_virtual = 0;
+}
+
+/* Stretch a surface (already in screen pixel format) into a rectangle of the
+   current screen.  Shrinking averages the pixels so small text stays legible. */
+void fb_blit_surface(const uint32_t* src, int sw, int sh,
+                     int x, int y, int w, int h)
+{
+    static int xs[FB_BACKBUFFER_WIDTH + 1];
+
+    if (!fb_addr || !src || w <= 0 || h <= 0 || w > FB_BACKBUFFER_WIDTH)
+        return;
+    fb_cursor_lift();
+    for (int i = 0; i <= w; i++) xs[i] = (int)((int64_t)i * sw / w);
+
+    for (int dy = 0; dy < h; dy++)
+    {
+        int py = y + dy;
+        if (py < 0 || py >= (int)fb_height) continue;
+        uint32_t* dst = (uint32_t*)((uint8_t*)fb_addr + (uint64_t)py * fb_pitch);
+        int y0 = (int)((int64_t)dy * sh / h);
+        int y1 = (int)((int64_t)(dy + 1) * sh / h);
+        const uint32_t* a = src + (uint64_t)y0 * sw;
+        const uint32_t* b = src + (uint64_t)(y1 > y0 + 1 ? y0 + 1 : y0) * sw;
+
+        for (int dx = 0; dx < w; dx++)
+        {
+            int px = x + dx;
+            if (px < 0 || px >= (int)fb_width) continue;
+            int x0 = xs[dx];
+            int x1 = xs[dx + 1] > x0 + 1 ? x0 + 1 : x0;
+            uint32_t p = a[x0];
+            if (x1 != x0 || a != b)
+            {
+                uint32_t top = ((p >> 1) & 0x7F7F7F7Fu) + ((a[x1] >> 1) & 0x7F7F7F7Fu);
+                uint32_t low = ((b[x0] >> 1) & 0x7F7F7F7Fu) + ((b[x1] >> 1) & 0x7F7F7F7Fu);
+                p = ((top >> 1) & 0x7F7F7F7Fu) + ((low >> 1) & 0x7F7F7F7Fu);
+            }
+            dst[px] = p;
+        }
+    }
+}
+
+/* Show one rectangle of the back buffer without repainting the screen. */
+void fb_present_rect(int x, int y, int w, int h)
+{
+    if (!fb_back_active || !fb_hw_addr) return;
+    if (fb_width != fb_hw_width || fb_height != fb_hw_height) { fb_present(); return; }
+    if (x < 0) { w += x; x = 0; }
+    if (y < 0) { h += y; y = 0; }
+    if (x + w > (int)fb_width) w = (int)fb_width - x;
+    if (y + h > (int)fb_height) h = (int)fb_height - y;
+    if (w <= 0 || h <= 0) return;
+    fb_cursor_restore();
+    for (int row = y; row < y + h; row++)
+    {
+        uint32_t* dst = (uint32_t*)((uint8_t*)fb_hw_addr + (uint64_t)row * fb_hw_pitch);
+        const uint32_t* src = (const uint32_t*)((uint8_t*)fb_addr + (uint64_t)row * fb_pitch);
+        for (int col = x; col < x + w; col++) dst[col] = src[col];
+    }
+    fb_cursor_draw_overlay();
 }

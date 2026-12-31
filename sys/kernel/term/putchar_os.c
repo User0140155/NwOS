@@ -11,6 +11,44 @@ unsigned long long timer_ms(void);
  * its time producing text instead of redrawing the whole viewport. */
 static unsigned long long scroll_render_ms = 0;
 static int scroll_render_pending = 0;
+static int terminal_output_depth = 0;
+static int terminal_output_cursor_dirty = 0;
+
+static void terminal_update_cursor(void)
+{
+    if (terminal_output_depth > 0)
+    {
+        terminal_output_cursor_dirty = 1;
+        return;
+    }
+    terminal_draw_cursor();
+}
+
+void terminal_output_begin(void)
+{
+    terminal_output_depth++;
+}
+
+void terminal_output_end(void)
+{
+    if (terminal_output_depth <= 0)
+        return;
+
+    terminal_output_depth--;
+    if (terminal_output_depth == 0)
+    {
+        int had_pending_scroll = scroll_render_pending;
+        if (had_pending_scroll)
+            terminal_flush_output();
+
+        if (terminal_output_cursor_dirty)
+        {
+            terminal_output_cursor_dirty = 0;
+            if (!had_pending_scroll)
+                terminal_draw_cursor();
+        }
+    }
+}
 
 static void terminal_request_scroll_render(void)
 {
@@ -128,7 +166,7 @@ void putchar_os(uint32_t c)
             else
             {
                 terminal_draw_row(old_count, old_count);
-                terminal_draw_cursor();
+                terminal_update_cursor();
             }
         }
         return;
@@ -146,7 +184,7 @@ void putchar_os(uint32_t c)
             if (force_render)
                 render_view();
             else
-                terminal_draw_cursor();
+                terminal_update_cursor();
         }
         return;
     }
@@ -165,7 +203,7 @@ void putchar_os(uint32_t c)
                 else
                 {
                     term_draw_cell_mode(cursor_col, row, ' ', text_color);
-                    terminal_draw_cursor();
+                    terminal_update_cursor();
                 }
             }
         }
@@ -187,7 +225,7 @@ void putchar_os(uint32_t c)
             else
             {
                 terminal_draw_row(old_count, old_count);
-                terminal_draw_cursor();
+                terminal_update_cursor();
             }
         }
         row = terminal_cursor_row();
@@ -211,7 +249,7 @@ void putchar_os(uint32_t c)
             else
             {
                 terminal_draw_row(old_count, old_count);
-                terminal_draw_cursor();
+                terminal_update_cursor();
             }
         }
         return;
@@ -224,7 +262,7 @@ void putchar_os(uint32_t c)
         else
         {
             term_draw_cell_mode(old_col, row, c, text_color);
-            terminal_draw_cursor();
+            terminal_update_cursor();
         }
     }
 }

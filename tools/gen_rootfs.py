@@ -53,6 +53,8 @@ def main():
         dirs.sort()
         files.sort()
         for name in files:
+            if name.endswith(":Zone.Identifier"):
+                continue            # left behind by Windows downloads
             full_path = os.path.join(root, name)
             rel_path = "/" + os.path.relpath(full_path, ROOTFS_DIR).replace("\\", "/")
             files_data.append((rel_path, full_path, os.path.getsize(full_path)))

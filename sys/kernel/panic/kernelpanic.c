@@ -198,7 +198,8 @@ static void panic_fatal(const char* message, unsigned int code, const char* file
     panic_puts("\n");
 
     if (code == ERR_DEATH) {
-        panic_puts("        * You just deleted the root filesystem. Why? *\n\n");
+        panic_puts("        * You just deleted the root filesystem. Why? *\n");
+        panic_puts("        * Press R: the NwOS recovery screen will open. *\n\n");
     }
     if (code == ERR_SUSPICIOUS_APP || code == ERR_VIRUS) {
         panic_puts("        * A highly suspicious application was blocked. *\n\n");

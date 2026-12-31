@@ -50,7 +50,7 @@ void apps_list() {
     else if (strcmp(choose, "2") == 0) { clear(); app_base_converter(); }
     else if (strcmp(choose, "3") == 0) { clear(); apps_hc_file("Disasm.nwo"); }
     else if (strcmp(choose, "4") == 0) { clear(); apps_hc("Calc.nwo", ""); }
-    else if (strcmp(choose, "5") == 0) { clear(); run_nwo_from_dir("/sys/nwsys/bin", "Paint.nwo"); }
+    else if (strcmp(choose, "5") == 0) { clear(); nwo_run_app("/sys/nwsys/bin/Paint.nwo", 0, 0); }
     else if (strcmp(choose, "6") == 0) { clear(); apps_hc("Clock.nwo", ""); }
     else if (strcmp(choose, "7") == 0) { clear(); apps_hc_file("Wc.nwo"); }
     else if (strcmp(choose, "0") == 0) {}

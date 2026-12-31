@@ -13,6 +13,10 @@
 #define ROLL_RATE    5
 #define YAW_RATE     4
 
+#define FOV_MIN      60
+#define FOV_MAX      120
+#define FOV_DEFAULT  120
+
 #define PANEL_BLUE   0x0000AA
 #define PANEL_H      56
 
@@ -33,7 +37,7 @@
 #define KEY_LEFT     261
 #define KEY_RIGHT    262
 
-// Snd() ids: 0 = silence, 8..17 = C major pentatonic notes (C4..A5)
+// Snd() ids: 0 = silence, 8..17 = low C major pentatonic notes (C3..A4)
 #define SOUND_REST   0
 #define SOUND_ONE    8
 #define SOUND_TWO    9
@@ -49,6 +53,12 @@
 
 #define MUSIC_GAP_MIN 90         // ms between random notes
 #define MUSIC_GAP_VAR 61         // + 0..60 -> 90..150 ms
+
+// talons (legs) appear while swooping down toward the river
+#define LEG_ALT      220         // start showing below this altitude
+#define LEG_SIZE     240         // sprite size on screen (at 480p)
+#define LEG_LEFT     "/sys/nwsys/games/talons/LEG_TALONS_LEFT.png"
+#define LEG_RIGHT    "/sys/nwsys/games/talons/LEG_TALONS_RIGHT.png"
 
 #define SINE(a)      (Sin(Wrap(a)))
 #define COSINE(a)    (Cos(Wrap(a)))

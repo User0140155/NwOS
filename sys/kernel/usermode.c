@@ -1,3 +1,4 @@
+#include "desk/desk.h"
 #include "nwos_internal.h"
 #include "memory/mmu.h"
 #include "memory/pmm.h"
@@ -1089,8 +1090,8 @@ static uint64_t native_sys_uname(uint64_t address)
 
     native_copy_string(uts + 0 * 65, 65, "NwOS");
     native_copy_string(uts + 1 * 65, 65, "nwos");
-    native_copy_string(uts + 2 * 65, 65, "2.4.0");
-    native_copy_string(uts + 3 * 65, 65, "NwOS 2.4.0");
+    native_copy_string(uts + 2 * 65, 65, "2.5.0");
+    native_copy_string(uts + 3 * 65, 65, "NwOS 2 2.5.0");
     native_copy_string(uts + 4 * 65, 65, "x86_64");
     native_copy_string(uts + 5 * 65, 65, "(none)");
 
@@ -2082,6 +2083,11 @@ int usermode_run_native(const uint8_t *image, uint32_t image_size,
                         const uint32_t *relocs, uint32_t reloc_count,
                         uint64_t *exit_code)
 {
+    if (desk_in_task())
+    {
+        print_error("Native programs cannot run in a window; exit the GUI first.\n");
+        return -1;
+    }
     uint64_t load_size;
 
     if (image == 0 || image_size == 0)
@@ -2138,6 +2144,11 @@ int usermode_run_native(const uint8_t *image, uint32_t image_size,
 int usermode_run_elf(const uint8_t *image, uint32_t image_size, int argc,
                      const char *const *argv, uint64_t *exit_code)
 {
+    if (desk_in_task())
+    {
+        print_error("Native programs cannot run in a window; exit the GUI first.\n");
+        return -1;
+    }
     uint64_t entry = 0;
     uint64_t phdr_address = 0;
     uint64_t image_end = 0;

@@ -4,12 +4,10 @@
 #include <stdint.h>
 #include "wav.h"
 
-/* Intel High Definition Audio output driver (polling, no interrupts). */
-
 int hda_init(void);
+void hda_set_volume(int percent);
 int hda_ready(void);
 
-/* Human-readable identity of the selected HDA controller and codec. */
 const char* hda_controller_name(void);
 const char* hda_codec_name(void);
 

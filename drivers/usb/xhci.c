@@ -1,4 +1,6 @@
 #include "xhci.h"
+#include "msd.h"
+#include "../../sys/kernel/desk/desk.h"
 #include "../keyboard.h"
 #include "../mouse.h"
 #include "../../sys/kernel/network/pci.h"
@@ -122,6 +124,8 @@ typedef struct xhci_kbd_layout {
 typedef struct xhci_mouse_layout {
     uint8_t valid, report_id, button_count, x_size, y_size;
     uint16_t button_off, x_off, y_off, report_bytes;
+    uint16_t wheel_off;
+    uint8_t wheel_size;
 } xhci_mouse_layout_t;
 
 #define XHCI_MAX_KEYBOARDS         8u   /* HID endpoints: keyboards and mice */
@@ -242,7 +246,13 @@ static void zero_bytes(void *ptr, size_t n)
     for (size_t i=0;i<n;++i) p[i]=0;
 }
 static void *dma_alloc(size_t n,size_t a,uint64_t *phys)
-{ return pmm_alloc_dma32(n,a,phys); }
+{
+    void *p=pmm_alloc_dma32(n,a,phys);
+    /* a drive plugged in while a window polls the keyboard: the memory is the
+       driver's, not that window's */
+    desk_track_free((uintptr_t)p);
+    return p;
+}
 static uint32_t trb_type(uint32_t c)
 { return (c & XHCI_TRB_TYPE_MASK) >> XHCI_TRB_TYPE_SHIFT; }
 static uint32_t *ctx_in(uint32_t index)
@@ -1218,7 +1228,9 @@ static int hid_parse_mouse_layout(const uint8_t *desc,uint16_t length,
                                        (have_min?umin+i:0u);
                             if ((out->button_count||have_x||have_y)&&cur_id!=out->report_id)
                                 break;
-                            if (u==0x30u&&!have_x) {
+                            if (u==0x38u&&!out->wheel_size) {
+                                out->wheel_off=(uint16_t)(start+i*rsize); out->wheel_size=(uint8_t)rsize;
+                            } else if (u==0x30u&&!have_x) {
                                 out->report_id=cur_id; have_x=1;
                                 out->x_off=(uint16_t)(start+i*rsize); out->x_size=(uint8_t)rsize;
                             } else if (u==0x31u&&!have_y) {
@@ -1252,6 +1264,7 @@ static int hid_decode_mouse(const xhci_mouse_layout_t *m,const uint8_t *buf,
     if (!m->valid) {                                /* boot protocol */
         if (len<3u) return 0;
         *buttons=buf[0]&7u; *dx=(int8_t)buf[1]; *dy=(int8_t)buf[2];
+        if (len>=4u) mouse_add_wheel((int8_t)buf[3]);
         return 1;
     }
     if (m->report_id) {
@@ -1262,6 +1275,8 @@ static int hid_decode_mouse(const xhci_mouse_layout_t *m,const uint8_t *buf,
     *dx=hid_signed(hid_get_bits(buf,len,m->x_off,m->x_size),m->x_size);
     *dy=hid_signed(hid_get_bits(buf,len,m->y_off,m->y_size),m->y_size);
     *buttons=(int)(hid_get_bits(buf,len,m->button_off,m->button_count)&7u);
+    if (m->wheel_size&&(uint32_t)m->wheel_off+m->wheel_size<=len*8u)
+        mouse_add_wheel(hid_signed(hid_get_bits(buf,len,m->wheel_off,m->wheel_size),m->wheel_size));
     return 1;
 }
 
@@ -1393,8 +1408,11 @@ static void keyboard_drop(xhci_keyboard_t *k)
 }
 
 /* The device on a root port is gone: release every slot behind it. */
+static void msd_port_gone(uint8_t port);
+
 static void port_release(uint8_t port)
 {
+    msd_port_gone(port);
     for (uint32_t i=0;i<g_xhci.keyboard_count;++i)
         if (g_xhci.keyboards[i].used&&g_xhci.keyboards[i].root_port==port)
             keyboard_drop(&g_xhci.keyboards[i]);
@@ -1486,6 +1504,332 @@ static int keyboard_stash(void)
     k->used=1;
     if (!k->is_mouse) g_xhci.ready=1;
     return 1;
+}
+
+/* ---------- USB mass storage (flash drives) ----------------------------- */
+
+#define MSD_BOUNCE_BYTES   65536u
+#define MSD_BULK_TIMEOUT   5000000ull
+
+typedef struct {
+    uint8_t used, slot, root_port, iface, dci_in, dci_out;
+    uint8_t in_cycle, out_cycle, ep0_cycle;
+    uint16_t in_index, out_index, ep0_index;
+    xhci_trb_t *in_ring, *out_ring, *ep0_ring;
+    uint64_t in_phys, out_phys, ep0_phys, buf_phys;
+    uint8_t *buf;                       /* one page: CBW at 0, CSW at 512 */
+    uint8_t *device_context, *input_context, *control_buffer;
+    xhci_state_t *ctl;
+    uint32_t serial, blocks, tag;
+    char model[28];
+    uint8_t pending, broken;            /* not probed yet / never answered */
+} usb_msd_t;
+
+extern int nwos_safe_mode;
+
+static usb_msd_t g_msd[USB_MSD_MAX];
+static uint8_t *g_msd_bounce;
+static uint64_t g_msd_bounce_phys;
+static uint32_t g_msd_serial;
+
+/* EP0 belongs to whichever device is active: borrow it for a request. */
+static int msd_control(usb_msd_t *m,uint8_t type,uint8_t request,uint16_t value,
+                       uint16_t index)
+{
+    xhci_trb_t *s_ring=g_xhci.ep0_ring;
+    uint64_t s_phys=g_xhci.ep0_ring_phys;
+    uint16_t s_index=g_xhci.ep0_index;
+    uint8_t s_cycle=g_xhci.ep0_cycle,s_slot=g_xhci.slot_id;
+    int ok;
+    g_xhci.ep0_ring=m->ep0_ring; g_xhci.ep0_ring_phys=m->ep0_phys;
+    g_xhci.ep0_index=m->ep0_index; g_xhci.ep0_cycle=m->ep0_cycle;
+    g_xhci.slot_id=m->slot;
+    ok=control_transfer(type,request,value,index,0,0);
+    m->ep0_index=g_xhci.ep0_index; m->ep0_cycle=g_xhci.ep0_cycle;
+    g_xhci.ep0_ring=s_ring; g_xhci.ep0_ring_phys=s_phys;
+    g_xhci.ep0_index=s_index; g_xhci.ep0_cycle=s_cycle; g_xhci.slot_id=s_slot;
+    return ok;
+}
+
+/* A stalled or stuck pipe: reset it on both sides and start a fresh ring. */
+static void msd_recover(usb_msd_t *m,int in,int stalled)
+{
+    uint32_t ep=in?m->dci_in:m->dci_out,slot=m->slot;
+    xhci_trb_t *ring=in?m->in_ring:m->out_ring;
+    uint64_t phys=in?m->in_phys:m->out_phys;
+    (void)command_submit(0,0,0,
+        ((stalled?XHCI_TRB_RESET_ENDPOINT:XHCI_TRB_STOP_ENDPOINT)<<XHCI_TRB_TYPE_SHIFT)|
+        (ep<<16)|(slot<<24),0);
+    (void)msd_control(m,0x02u,1u,0u,(uint16_t)((in?0x80u:0u)|(ep/2u)));
+    kbd_ring_init(ring,phys);
+    if (in) { m->in_index=0; m->in_cycle=1; } else { m->out_index=0; m->out_cycle=1; }
+    (void)command_submit((uint32_t)phys|1u,(uint32_t)(phys>>32),0,
+        (XHCI_TRB_SET_TR_DEQUEUE<<XHCI_TRB_TYPE_SHIFT)|(ep<<16)|(slot<<24),0);
+}
+
+/* One bulk transfer; returns the completion code, 0 on timeout. */
+static uint8_t msd_bulk(usb_msd_t *m,int in,uint64_t phys,uint32_t length)
+{
+    uint8_t cc=0,dci=in?m->dci_in:m->dci_out;
+    (void)ring_push(in?m->in_ring:m->out_ring,in?m->in_phys:m->out_phys,
+        in?&m->in_index:&m->out_index,in?&m->in_cycle:&m->out_cycle,
+        (uint32_t)phys,(uint32_t)(phys>>32),length,
+        (1u<<XHCI_TRB_TYPE_SHIFT)|XHCI_TRB_IOC|(in?(1u<<2):0u));   /* Normal, ISP */
+    __asm__ volatile("sfence" ::: "memory");
+    mmio_write32(g_xhci.doorbells,(uint32_t)m->slot*4u,dci);
+    if (!wait_transfer(m->slot,dci,&cc,MSD_BULK_TIMEOUT)) return 0;
+    return cc;
+}
+
+/* Command, optional data through the bounce buffer, status. */
+static int msd_scsi(usb_msd_t *m,const uint8_t *cdb,uint8_t cdb_len,
+                    uint32_t length,int in)
+{
+    uint8_t *cbw=m->buf,*csw=m->buf+512,cc;
+    zero_bytes(m->buf,1024);
+    cbw[0]='U'; cbw[1]='S'; cbw[2]='B'; cbw[3]='C';
+    ++m->tag;
+    for (int i=0;i<4;++i) {
+        cbw[4+i]=(uint8_t)(m->tag>>(8*i));
+        cbw[8+i]=(uint8_t)(length>>(8*i));
+    }
+    cbw[12]=in?0x80u:0u;
+    cbw[14]=cdb_len;
+    for (int i=0;i<cdb_len;++i) cbw[15+i]=cdb[i];
+
+    cc=msd_bulk(m,0,m->buf_phys,31u);
+    if (cc!=XHCI_CC_SUCCESS) goto reset;
+    if (length) {
+        cc=msd_bulk(m,in,g_msd_bounce_phys,length);
+        if (cc==XHCI_CC_STALL) msd_recover(m,in,1);     /* status follows */
+        else if (cc!=XHCI_CC_SUCCESS&&cc!=XHCI_CC_SHORT_PACKET) goto reset;
+    }
+    cc=msd_bulk(m,1,m->buf_phys+512u,13u);
+    if (cc==XHCI_CC_STALL) { msd_recover(m,1,1); cc=msd_bulk(m,1,m->buf_phys+512u,13u); }
+    if (cc!=XHCI_CC_SUCCESS&&cc!=XHCI_CC_SHORT_PACKET) goto reset;
+    if (csw[0]!='U'||csw[1]!='S'||csw[2]!='B'||csw[3]!='S'||csw[12]>1u) goto reset;
+    return csw[12]==0u;
+
+reset:
+    (void)msd_control(m,0x21u,0xFFu,0u,m->iface);       /* Bulk-Only reset */
+    msd_recover(m,1,cc==XHCI_CC_STALL);
+    msd_recover(m,0,cc==XHCI_CC_STALL);
+    return 0;
+}
+
+/* Spin-up, size and name of a freshly configured drive. */
+static int msd_probe(usb_msd_t *m)
+{
+    uint8_t cdb[10];
+    uint32_t block_size;
+    uint64_t start=timer_us();
+    int n=0;
+
+    zero_bytes(cdb,sizeof(cdb));
+    cdb[0]=0x12; cdb[4]=36;                             /* INQUIRY */
+    if (msd_scsi(m,cdb,6,36u,1)) {
+        for (int i=8;i<32&&n<27;++i) {
+            uint8_t c=g_msd_bounce[i];
+            if (c<32||c>126) c=' ';
+            if (c==' '&&(!n||m->model[n-1]==' ')) continue;
+            m->model[n++]=(char)c;
+        }
+        while (n&&m->model[n-1]==' ') --n;
+    }
+    m->model[n]=0;
+
+    for (;;) {
+        zero_bytes(cdb,sizeof(cdb));                    /* TEST UNIT READY */
+        if (msd_scsi(m,cdb,6,0u,0)) break;
+        if (timer_us()-start>4000000ull) return 0;
+        cdb[0]=0x03; cdb[4]=18;                         /* REQUEST SENSE */
+        (void)msd_scsi(m,cdb,6,18u,1);
+        (void)xhci_wait_microframes(400u);
+    }
+    zero_bytes(cdb,sizeof(cdb));
+    cdb[0]=0x25;                                        /* READ CAPACITY(10) */
+    if (!msd_scsi(m,cdb,10,8u,1)) return 0;
+    m->blocks=((uint32_t)g_msd_bounce[0]<<24)|((uint32_t)g_msd_bounce[1]<<16)|
+              ((uint32_t)g_msd_bounce[2]<<8)|g_msd_bounce[3];
+    block_size=((uint32_t)g_msd_bounce[4]<<24)|((uint32_t)g_msd_bounce[5]<<16)|
+               ((uint32_t)g_msd_bounce[6]<<8)|g_msd_bounce[7];
+    if (m->blocks!=0xFFFFFFFFu) ++m->blocks;            /* last LBA + 1 */
+    return block_size==512u;
+}
+
+/* The active device's configuration: take it if it is a flash drive. */
+static int msd_attach(const uint8_t *config,uint16_t total,uint8_t config_value)
+{
+    uint32_t pos=0;
+    int in_msd=0,iface=-1;
+    uint8_t ep_in=0,ep_out=0,burst_in=0,burst_out=0,*burst=0;
+    uint16_t mps_in=0,mps_out=0;
+    usb_msd_t *m=0;
+    uint32_t *in,*slot,*ep;
+    volatile uint32_t *slot_out;
+    uint32_t dci_in,dci_out,entries;
+
+    while (pos+2u<=total) {
+        uint8_t len=config[pos],type=config[pos+1u];
+        if (len<2u||pos+len>total) break;
+        if (type==4u&&len>=9u) {
+            if (ep_in&&ep_out) break;
+            in_msd=config[pos+5u]==8u&&config[pos+7u]==0x50u&&config[pos+3u]==0u;
+            if (in_msd) { iface=config[pos+2u]; ep_in=ep_out=0; }
+            burst=0;
+        } else if (type==5u&&len>=7u&&in_msd&&(config[pos+3u]&3u)==2u) {
+            uint8_t addr=config[pos+2u];
+            uint16_t mps=(uint16_t)((config[pos+4u]|((uint16_t)config[pos+5u]<<8))&0x07FFu);
+            if (addr&0x80u) { ep_in=addr; mps_in=mps; burst=&burst_in; }
+            else { ep_out=addr; mps_out=mps; burst=&burst_out; }
+        } else if (type==0x30u&&len>=6u&&burst) {       /* SuperSpeed companion */
+            *burst=config[pos+2u]; burst=0;
+        }
+        pos+=len;
+    }
+    if (iface<0||!ep_in||!ep_out||nwos_safe_mode) return 0;
+
+    for (int i=0;i<USB_MSD_MAX;++i) if (!g_msd[i].used) { m=&g_msd[i]; break; }
+    if (!m) return 0;
+    zero_bytes(m,sizeof(*m));
+    if (!g_msd_bounce)
+        g_msd_bounce=(uint8_t *)dma_alloc(MSD_BOUNCE_BYTES,MSD_BOUNCE_BYTES,&g_msd_bounce_phys);
+    m->in_ring=(xhci_trb_t *)dma_alloc(XHCI_PAGE_SIZE,64u,&m->in_phys);
+    m->out_ring=(xhci_trb_t *)dma_alloc(XHCI_PAGE_SIZE,64u,&m->out_phys);
+    m->buf=(uint8_t *)dma_alloc(XHCI_PAGE_SIZE,XHCI_PAGE_SIZE,&m->buf_phys);
+    if (!g_msd_bounce||!m->in_ring||!m->out_ring||!m->buf) return 0;
+    kbd_ring_init(m->in_ring,m->in_phys);
+    kbd_ring_init(m->out_ring,m->out_phys);
+    m->in_cycle=m->out_cycle=1;
+
+    if (!control_transfer(0x00u,9u,config_value,0u,0,0)) return 0;
+
+    dci_in=(uint32_t)(ep_in&0x0Fu)*2u+1u;
+    dci_out=(uint32_t)(ep_out&0x0Fu)*2u;
+    zero_bytes(g_xhci.input_context,XHCI_PAGE_SIZE);
+    in=ctx_in(0); slot=ctx_in(1); slot_out=ctx_out(0);
+    for (uint32_t i=0;i<g_xhci.context_size/4u;++i) slot[i]=slot_out[i];
+    entries=(slot[0]>>27)&0x1Fu;
+    if (dci_in>entries) entries=dci_in;
+    if (dci_out>entries) entries=dci_out;
+    slot[0]=(slot[0]&~(0x1Fu<<27))|(entries<<27);
+    slot[3]=0;
+    in[1]=1u|(1u<<dci_in)|(1u<<dci_out);
+    ep=ctx_in(1u+dci_in);
+    ep[1]=((uint32_t)mps_in<<16)|((uint32_t)burst_in<<8)|(3u<<1)|(6u<<3);   /* Bulk IN */
+    ep[2]=(uint32_t)m->in_phys|1u; ep[3]=(uint32_t)(m->in_phys>>32); ep[4]=3072u;
+    ep=ctx_in(1u+dci_out);
+    ep[1]=((uint32_t)mps_out<<16)|((uint32_t)burst_out<<8)|(3u<<1)|(2u<<3); /* Bulk OUT */
+    ep[2]=(uint32_t)m->out_phys|1u; ep[3]=(uint32_t)(m->out_phys>>32); ep[4]=3072u;
+    __asm__ volatile("sfence" ::: "memory");
+    if (!command_submit((uint32_t)g_xhci.input_context_phys,
+            (uint32_t)(g_xhci.input_context_phys>>32),0,
+            (XHCI_TRB_CONFIGURE_EP<<XHCI_TRB_TYPE_SHIFT)|((uint32_t)g_xhci.slot_id<<24),0))
+        return 0;
+
+    m->slot=g_xhci.slot_id; m->root_port=g_xhci.port_id; m->iface=(uint8_t)iface;
+    m->dci_in=(uint8_t)dci_in; m->dci_out=(uint8_t)dci_out;
+    m->ep0_ring=g_xhci.ep0_ring; m->ep0_phys=g_xhci.ep0_ring_phys;
+    m->ep0_index=g_xhci.ep0_index; m->ep0_cycle=g_xhci.ep0_cycle;
+    m->ctl=g_cur;
+    /* No SCSI traffic while booting: the drive is asked for its size the
+     * first time something wants to see it (msd_probe_pending). */
+    m->pending=1;
+    m->used=1;
+
+    slot_record();                      /* freed when the drive is pulled */
+    g_xhci.slot_pages[m->slot][5]=m->in_ring;
+    g_xhci.slot_pages[m->slot][6]=m->out_ring;
+    g_xhci.slot_pages[m->slot][7]=m->buf;
+    return 1;
+}
+
+static void msd_port_gone(uint8_t port)
+{
+    for (int i=0;i<USB_MSD_MAX;++i)
+        if (g_msd[i].used&&g_msd[i].ctl==g_cur&&g_msd[i].root_port==port)
+            g_msd[i].used=0;
+}
+
+static void msd_probe_pending(void)
+{
+    xhci_poll();                        /* notice plugging and unplugging */
+    for (int i=0;i<USB_MSD_MAX;++i) {
+        usb_msd_t *m=&g_msd[i];
+        if (!m->used||!m->pending) continue;
+        xhci_state_t *saved=g_cur;
+        g_cur=m->ctl;
+        m->pending=0;
+        if (msd_probe(m)) m->serial=++g_msd_serial;
+        else m->broken=1;
+        g_cur=saved;
+    }
+}
+
+static usb_msd_t *msd_get(int index)
+{
+    msd_probe_pending();
+    for (int i=0;i<USB_MSD_MAX;++i)
+        if (g_msd[i].used&&!g_msd[i].broken&&!index--) return &g_msd[i];
+    return 0;
+}
+
+int usb_msd_count(void)
+{
+    int n=0;
+    msd_probe_pending();
+    for (int i=0;i<USB_MSD_MAX;++i) n+=g_msd[i].used&&!g_msd[i].broken;
+    return n;
+}
+
+uint32_t usb_msd_serial(int index) { usb_msd_t *m=msd_get(index); return m?m->serial:0; }
+uint32_t usb_msd_blocks(int index) { usb_msd_t *m=msd_get(index); return m?m->blocks:0; }
+const char *usb_msd_model(int index) { usb_msd_t *m=msd_get(index); return m?m->model:""; }
+
+static int msd_transfer(int index,uint32_t lba,uint32_t count,uint8_t *data,int write)
+{
+    usb_msd_t *m=msd_get(index);
+    xhci_state_t *saved=g_cur;
+    int ok=1;
+
+    if (!m||lba>=m->blocks||count>m->blocks-lba) return 0;
+    g_cur=m->ctl;
+    while (count&&ok) {
+        uint32_t n=count>MSD_BOUNCE_BYTES/512u?MSD_BOUNCE_BYTES/512u:count;
+        uint8_t cdb[10];
+        zero_bytes(cdb,sizeof(cdb));
+        cdb[0]=write?0x2Au:0x28u;
+        cdb[2]=(uint8_t)(lba>>24); cdb[3]=(uint8_t)(lba>>16);
+        cdb[4]=(uint8_t)(lba>>8);  cdb[5]=(uint8_t)lba;
+        cdb[7]=(uint8_t)(n>>8);    cdb[8]=(uint8_t)n;
+        if (write) for (uint32_t i=0;i<n*512u;++i) g_msd_bounce[i]=data[i];
+        ok=0;
+        for (int attempt=0;attempt<2&&!ok&&m->used;++attempt)
+            ok=msd_scsi(m,cdb,10,n*512u,!write);
+        if (ok&&!write) for (uint32_t i=0;i<n*512u;++i) data[i]=g_msd_bounce[i];
+        data+=n*512u; lba+=n; count-=n;
+    }
+    g_cur=saved;
+    return ok;
+}
+
+int usb_msd_read(int index,uint32_t lba,uint32_t count,void *buffer)
+{ return msd_transfer(index,lba,count,(uint8_t *)buffer,0); }
+
+int usb_msd_write(int index,uint32_t lba,uint32_t count,const void *buffer)
+{ return msd_transfer(index,lba,count,(uint8_t *)(uintptr_t)buffer,1); }
+
+void usb_msd_flush(int index)
+{
+    usb_msd_t *m=msd_get(index);
+    xhci_state_t *saved=g_cur;
+    uint8_t cdb[10];
+    if (!m) return;
+    g_cur=m->ctl;
+    zero_bytes(cdb,sizeof(cdb));
+    cdb[0]=0x35;                        /* SYNCHRONIZE CACHE; optional */
+    (void)msd_scsi(m,cdb,10,0u,0);
+    g_cur=saved;
 }
 
 static int update_hub_context(uint8_t port_count,uint8_t multi_tt,uint8_t tt_think)
@@ -1810,6 +2154,12 @@ static int enumerate_usb_device(uint8_t root_port,uint8_t speed,
                 upstream_tt_slot,upstream_tt_port,upstream_tt_think)) return 1;
         g_xhci.status="xHCI: hub scanned; no supported keyboard below it";
         return 0;
+    }
+
+    if (msd_attach(g_xhci.config_buffer,total_length,config_value)) {
+        g_xhci.status="xHCI: USB flash drive ready";
+        clear_active_device_fields();
+        return 1;
     }
 
     g_xhci.status="xHCI: searching HID interfaces";
@@ -2311,9 +2661,6 @@ static void keyboard_fallback_poll(xhci_keyboard_t *k)
     g_xhci.ep0_ring=k->ep0_ring; g_xhci.ep0_ring_phys=k->ep0_ring_phys;
     g_xhci.ep0_index=k->ep0_index; g_xhci.ep0_cycle=k->ep0_cycle;
     g_xhci.slot_id=k->slot_id;
-    /* A device may answer with fewer bytes than asked (or none). Without this
-       the old contents of the buffer, i.e. descriptor bytes, would be read as
-       held Ctrl/Shift/Alt. */
     zero_bytes(k->ctl_buf,len);
     g_xfer_timeout_us=XHCI_POLL_XFER_TIMEOUT_US;
     ok=control_transfer(0xA1u,0x01u,

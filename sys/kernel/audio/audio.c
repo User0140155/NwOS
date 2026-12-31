@@ -1,3 +1,4 @@
+#include "../desk/desk.h"
 #include "audio.h"
 #include "hda.h"
 #include "ac97.h"
@@ -43,6 +44,24 @@ static const audio_driver_t g_drivers[] = {
 
 static int g_active = -1;
 static int g_attempted;
+static int g_volume = AUDIO_VOLUME_DEFAULT;
+
+void audio_set_volume(int percent)
+{
+    if (percent < 0)
+        percent = 0;
+    if (percent > 100)
+        percent = 100;
+    g_volume = percent;
+
+    if (g_active == 0)
+        hda_set_volume(percent);
+}
+
+int audio_volume(void)
+{
+    return g_volume;
+}
 
 int audio_init(void)
 {
@@ -52,15 +71,18 @@ int audio_init(void)
         return 0;
 
     g_attempted = 1;
+    desk_track_pause();
 
     for (unsigned int i = 0; i < AUDIO_DRIVER_COUNT; i++)
     {
         if (g_drivers[i].init())
         {
             g_active = (int)i;
+            desk_track_resume();
             return 1;
         }
     }
+    desk_track_resume();
 
     return 0;
 }
@@ -75,7 +97,10 @@ int audio_play_wav(const uint8_t* wav, uint32_t size)
     if (!audio_init())
         return 0;
 
-    return g_drivers[g_active].play_wav(wav, size);
+    desk_track_pause();             /* the driver keeps its buffers */
+    int started = g_drivers[g_active].play_wav(wav, size);
+    desk_track_resume();
+    return started;
 }
 
 void audio_service(void)

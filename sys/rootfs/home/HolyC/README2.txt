@@ -257,6 +257,7 @@ Talons.HC and the files in talons/.
 === Free camera and pointers ===
 
   Camera3D(x, y, z);       move the camera, keep its orientation
+  Fov3D(degrees);          set horizontal FOV (clamped to 60..120 degrees)
   Rotate3D(pitch, roll, yaw);  turn it, in 1/16 degree: nose up, right wing
                            down, flat turn to the left
   Forward3D(0..2)          where it looks (x, y, z) * 1024
@@ -282,3 +283,18 @@ Games: Talons, Varoom (and the "games" menu)
 Keys in the console and editor
   F7 or Alt+7         insert random words (kernel/words_data.h)
   Shift+F7 or Alt+8   song (kernel/music_data.h), any key stops; console only
+
+
+NwEngine models
+---------------
+Make and paint a model with the command  NwEngine ship.obj  (H = help,
+S = save: ship.obj + ship.mtl + ship.png).  In a 3D program:
+
+  h = NeLoad("ship.obj");                load; returns a handle, or -1
+  NeDraw(h, x, y, z, yaw, scale);        draw: z is height, scale is the
+                                         size of one model unit
+  NeFree(h);                             release it
+
+Use it between Clear3D and Show3D, together with Camera3D and Tri3D.
+Up to 16 models can be loaded at once.
+Example: /home/HolyC/examples/engine.HC

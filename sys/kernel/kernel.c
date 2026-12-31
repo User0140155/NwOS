@@ -10,11 +10,38 @@
 
 
 #include "nwos_internal.h"
+#include "video/gma_vga.h"
+#include "recovery/recovery.h"
+int nwos_safe_mode;
+
+static void read_boot_options(void)
+{
+    if (!multiboot_info_ptr) return;
+    const uint8_t* info = (const uint8_t*)(uintptr_t)multiboot_info_ptr;
+    uint32_t total = *(const uint32_t*)info;
+
+    for (uint32_t at = 8; at + 8 <= total; )
+    {
+        uint32_t type = *(const uint32_t*)(info + at);
+        uint32_t size = *(const uint32_t*)(info + at + 4);
+        if (!type || size < 8) break;
+        if (type == 1)
+        {
+            const char* s = (const char*)info + at + 8;
+            for (uint32_t i = 0; i + 4 <= size - 8 && s[i]; i++)
+                if (s[i] == 's' && s[i + 1] == 'a' && s[i + 2] == 'f' &&
+                    s[i + 3] == 'e')
+                    nwos_safe_mode = 1;
+        }
+        at += (size + 7u) & ~7u;
+    }
+}
 
 void kernel_main(void) {
 #if NWOS_DEBUG_SERIAL
     debug_serial_init();
 #endif
+    read_boot_options();
     fb_init();
     print("[BOOT] fb_init() returned.\n");
     fb_set_mode(NWOS_BOOT_WIDTH, NWOS_BOOT_HEIGHT);
@@ -35,6 +62,11 @@ void kernel_main(void) {
 
         while (1) __asm__ volatile ("hlt");
     }
+
+    if (nwos_safe_mode)
+        print("[BOOT] Safe mode.\n");
+    else
+        display_autodetect();
 
     print("[BOOT] Initializing physical memory manager...\n");
     int pmm_ready_for_modules = pmm_init();
@@ -64,10 +96,15 @@ void kernel_main(void) {
 
     ata_init();
 
+    if (recovery_requested())
+        recovery_screen("Recovery was selected in the boot loader.");
+
     int status = fs_load_status();
 
     if (status == 2)
         dead_boot();
+    else if (status == 0 && recovery_broken_install())
+        recovery_screen("The NwOS partition has no readable filesystem.");
 
     int has_installed = (status == 1);
 
@@ -80,6 +117,14 @@ void kernel_main(void) {
     while (1)
     {
         int action = boot_menu(has_installed);
+
+        if (action == BOOT_ACTION_RECOVERY)
+        {
+            ata_init();
+            recovery_screen("Restore or repair an installed NwOS.");
+            has_installed = (fs_load_status() == 1);
+            continue;
+        }
 
         if (action == BOOT_ACTION_LIVE)
         {

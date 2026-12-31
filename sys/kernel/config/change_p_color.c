@@ -4,7 +4,7 @@ int shell_p = 0;
 char invite_user[28] = OS_NAME "> ";
 
 char cfg_user[32] = "user";
-char cfg_os[32] = OS_NAME;
+char cfg_os[32] = OS_PRODUCT;
 char cfg_hostname[64] = "nwos";
 char cfg_prompt_tpl[64] = "usr@nwos~$";
 int nw_install_from_scratch = 0;

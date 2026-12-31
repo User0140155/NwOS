@@ -16,6 +16,7 @@ I64 Crash;
 I64 Start;
 I64 Seconds;
 I64 BestSec;
+I64 FOV;
 
 // move a quarter of the way to the target, and always arrive
 I64 Ease(I64 cur, I64 target)
@@ -39,6 +40,8 @@ U0 InitGame()
     TapRoll = 0;
     TapYaw = 0;
     Camera3D(PX / 16, PY / 16, PZ / 16, 92, 0, 0);   // level, heading north
+    FOV = FOV_DEFAULT;
+    Fov3D(FOV);
     Frames = 0;
     Caught = 0;
     FishCnt = 0;
@@ -56,9 +59,9 @@ U0 HandleInput()
     while (key != 0)
     {
         if (key == KEY_UP)
-            TapPitch = 3;
-        if (key == KEY_DOWN)
             TapPitch = -3;
+        if (key == KEY_DOWN)
+            TapPitch = 3;
         if (key == KEY_RIGHT)
             TapRoll = 3;
         if (key == KEY_LEFT)
@@ -67,6 +70,18 @@ U0 HandleInput()
             TapYaw = 3;
         if (key == 'd' || key == 'D')
             TapYaw = -3;
+        if (key == '[' && FOV > FOV_MIN)
+        {
+            FOV = FOV - 2;
+            if (FOV < FOV_MIN) FOV = FOV_MIN;
+            Fov3D(FOV);
+        }
+        if (key == ']' && FOV < FOV_MAX)
+        {
+            FOV = FOV + 2;
+            if (FOV > FOV_MAX) FOV = FOV_MAX;
+            Fov3D(FOV);
+        }
         if (key == KEY_ESC)
             Running = 0;
         key = PollKey();
@@ -84,9 +99,9 @@ U0 Steer()
     TapYaw = TapYaw - yaw;
 
     if (KeyDown(KEY_UP))
-        pitch = 1;
-    if (KeyDown(KEY_DOWN))
         pitch = -1;
+    if (KeyDown(KEY_DOWN))
+        pitch = 1;
     if (KeyDown(KEY_RIGHT))
         roll = 1;
     if (KeyDown(KEY_LEFT))
@@ -140,6 +155,7 @@ U0 Update()
 
 U0 DrawScene()
 {
+    Fov3D(FOV);
     Camera3D(PX / 16, PY / 16, PZ / 16);
     Clear3D(SKY);
     DrawMesh();

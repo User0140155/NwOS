@@ -1,3 +1,8 @@
+#include "../audio/audio.h"
+#include "../../../drivers/mouse.h"
+#include "../desk/desk.h"
+#include "../desk/desk.h"
+#include "../engine/nw3d.h"
 #include "nwo_vm.h"
 #include "fb.h"
 #include "image/img_decoder.h"
@@ -7,6 +12,7 @@ void print(const char* text);
 void print_int(int number);
 void putchar_os(uint32_t c);
 int strcmp(const char* a, const char* b);
+unsigned int strlen(const char* s);
 void* memcpy(void* dst, const void* src, unsigned int n);
 
 void read_line(char* buffer, int max);
@@ -42,6 +48,7 @@ int fs_read_binary_path(const char* path, unsigned char* buffer,
                         unsigned int max_size, unsigned int* out_size);
 int fs_write_binary_path(const char* path, const unsigned char* data,
                          unsigned int size);
+const char* fs_current_path(void);
 int nwf_disk_count(void);
 int nwf_disk_letter(int idx);
 unsigned int nwf_disk_total_mb(int idx);
@@ -222,6 +229,14 @@ static uint8_t vm_save_out[VM_SAVE_W * VM_SAVE_H * 3u + 65536u];
 #define OP_DISK_MODEL     0xE8
 #define OP_GR_SAVE_PNG    0xF9
 #define OP_GR_SAVE_JPG    0xFA
+#define OP_GR_LOAD_IMAGE  0xFB
+#define OP_GR_INPUT       0xFC
+#define OP_GR_CURSOR      0xFD
+#define OP_STR_ENDS       0xFE
+
+#define VM_KEY_ESC        255
+#define VM_KEY_ENTER      256
+#define VM_KEY_BACKSPACE  257
 
 #include "../../../compiler/HolyC/g3d_ops.h"
 #include "../gfx3d.h"
@@ -229,7 +244,7 @@ static uint8_t vm_save_out[VM_SAVE_W * VM_SAVE_H * 3u + 65536u];
 
 /* command line arguments and byte-wise file reading for HolyC programs */
 #define VM_ARGS 8
-#define VM_ARG_LEN 128
+#define VM_ARG_LEN 256
 static char vm_args[VM_ARGS][VM_ARG_LEN];
 static int vm_argc = 0;
 static int vm_file_index = -1;
@@ -346,9 +361,6 @@ static int vm_window_dh = 0;
 static int vm_cancel_enabled = 0;
 static int vm_cancel_requested = 0;
 
-/* A program launched from the GUI terminal runs a nested VM. The VM struct
- * itself is per-execution, but the pools below are global: save them so the
- * suspended GUI can continue after the nested program exits. */
 #define VM_SAVE_DEPTH 2
 void nwo_vm_state_push(void);
 void nwo_vm_state_pop(void);
@@ -356,7 +368,7 @@ void nwo_vm_state_pop(void);
 #define VM_GUI_MAX_WIDGETS 32
 #define VM_GUI_TEXT_MAX 128
 #define VM_GUI_IMG_MAX_DIM 96
-#define VM_IMAGE_FILE_MAX (512u * 1024u)
+#define VM_IMAGE_FILE_MAX (16u * 1024u * 1024u)
 
 typedef struct {
     int used;
@@ -374,7 +386,6 @@ static VmGuiWidget vm_gui_widgets[VM_GUI_MAX_WIDGETS];
 /* Per-widget decoded RGB565 pixels (type 4 widgets). */
 static uint16_t vm_gui_img_pixels[VM_GUI_MAX_WIDGETS]
                                  [VM_GUI_IMG_MAX_DIM * VM_GUI_IMG_MAX_DIM];
-static unsigned char vm_image_file[VM_IMAGE_FILE_MAX];
 /* 64x64 textures loaded from NwOS files for NwDoom. */
 #define VM_TEX_SLOTS 8
 #define VM_TEX_DIM   64
@@ -382,10 +393,16 @@ static uint16_t vm_tex_pixels[VM_TEX_SLOTS][VM_TEX_DIM * VM_TEX_DIM];
 static int vm_tex_ready[VM_TEX_SLOTS];
 static uint16_t vm_image_pixels[NW_IMAGE_MAX_WIDTH * NW_IMAGE_MAX_HEIGHT];
 static uint16_t vm_image_scaled[NW_IMAGE_MAX_WIDTH * NW_IMAGE_MAX_HEIGHT];
-/* Small cache so repeatedly drawn icons are decoded only once. */
-static char vm_image_last_path[128];
-static uint16_t vm_image_last_pixels[NW_IMAGE_MAX_WIDTH * NW_IMAGE_MAX_HEIGHT];
-static unsigned int vm_image_last_w = 0, vm_image_last_h = 0;
+/* Small cache so repeatedly drawn sprites (e.g. both Talons legs) are
+   decoded only once, even when alternating between files every frame. */
+#define VM_IMAGE_CACHE_SLOTS 4
+static struct {
+    char path[128];
+    uint16_t pixels[NW_IMAGE_MAX_WIDTH * NW_IMAGE_MAX_HEIGHT];
+    unsigned int w, h;
+    int used;
+} vm_image_cache[VM_IMAGE_CACHE_SLOTS];
+static unsigned int vm_image_cache_next = 0;
 static int vm_gui_root_active = 0;
 static int vm_gui_root_w = 256;
 static int vm_gui_root_h = 256;
@@ -405,7 +422,7 @@ static void vm_gui_reset(void){
         vm_gui_widgets[i].img_h=0; vm_gui_widgets[i].visible=1;
     }
     vm_gui_root_active=0; vm_gui_root_w=256; vm_gui_root_h=256; vm_gui_root_bg=0x101010; vm_gui_res_w=1; vm_gui_res_h=1; vm_gui_focus=-1;
-    vm_image_last_path[0]=0; vm_image_last_w=0; vm_image_last_h=0;
+    for(int i=0;i<VM_IMAGE_CACHE_SLOTS;i++) vm_image_cache[i].used=0;
 }
 static int vm_gui_alloc(int type){
     for(int i=1;i<VM_GUI_MAX_WIDGETS;i++) if(!vm_gui_widgets[i].used){
@@ -421,48 +438,64 @@ static int vm_gui_alloc(int type){
 }
 
 /* Load and decode a .png/.jpg file into the shared decode buffer. */
+unsigned int fs_get_file_size_path(const char* path);
+void* fs_mem_alloc(unsigned long size);
+void fs_mem_free(void* ptr, unsigned long size);
+
 static int vm_image_decode_file(const char* path, uint16_t* pixels,
                                 unsigned int capacity,
                                 unsigned int* width, unsigned int* height)
 {
-    unsigned int w = 0, h = 0;
-
-    unsigned int file_size = 0;
+    unsigned int w = 0, h = 0, file_size = 0, size;
+    unsigned char* data;
+    int ok;
 
     if (!path || path[0] == 0 || !pixels) return -1;
-    if (!fs_read_binary_path(path, vm_image_file, sizeof(vm_image_file), &file_size)) return -1;
-    if (nw_image_decode(vm_image_file, file_size,
-                        pixels, capacity, &w, &h) != 0) return -1;
-    if (w == 0 || h == 0) return -1;
+    size = fs_get_file_size_path(path);
+    if (size < 8 || size > VM_IMAGE_FILE_MAX) return -1;
+    data = fs_mem_alloc(size);
+    if (!data) return -1;
+    ok = fs_read_binary_path(path, data, size, &file_size) &&
+         nw_image_decode(data, file_size, pixels, capacity, &w, &h) == 0;
+    fs_mem_free(data, size);
+    if (!ok || w == 0 || h == 0) return -1;
     *width = w;
     *height = h;
     return 0;
 }
 
-static int vm_image_decode_file_cached(const char* path,
-                                       unsigned int* width,
-                                       unsigned int* height)
+static uint16_t* vm_image_decode_file_cached(const char* path,
+                                             unsigned int* width,
+                                             unsigned int* height)
 {
-    if (!path || path[0] == 0) return -1;
+    unsigned int slot;
+    int i;
 
-    if (vm_image_last_w != 0 && strcmp(vm_image_last_path, path) == 0)
+    if (!path || path[0] == 0) return 0;
+
+    for (i = 0; i < VM_IMAGE_CACHE_SLOTS; i++)
     {
-        *width = vm_image_last_w;
-        *height = vm_image_last_h;
-        memcpy(vm_image_pixels, vm_image_last_pixels, sizeof(vm_image_pixels));
-        return 0;
+        if (vm_image_cache[i].used && strcmp(vm_image_cache[i].path, path) == 0)
+        {
+            *width = vm_image_cache[i].w;
+            *height = vm_image_cache[i].h;
+            return vm_image_cache[i].pixels;
+        }
     }
 
-    if (vm_image_decode_file(path, vm_image_pixels,
+    slot = vm_image_cache_next;
+    vm_image_cache_next = (slot + 1) % VM_IMAGE_CACHE_SLOTS;
+    if (vm_image_decode_file(path, vm_image_cache[slot].pixels,
                              NW_IMAGE_MAX_WIDTH * NW_IMAGE_MAX_HEIGHT,
                              width, height) != 0)
-        return -1;
+        return 0;
 
-    vm_gui_strcpy(vm_image_last_path, path, (int)sizeof(vm_image_last_path));
-    vm_image_last_w = *width;
-    vm_image_last_h = *height;
-    memcpy(vm_image_last_pixels, vm_image_pixels, sizeof(vm_image_pixels));
-    return 0;
+    vm_gui_strcpy(vm_image_cache[slot].path, path,
+                  (int)sizeof(vm_image_cache[slot].path));
+    vm_image_cache[slot].w = *width;
+    vm_image_cache[slot].h = *height;
+    vm_image_cache[slot].used = 1;
+    return vm_image_cache[slot].pixels;
 }
 
 /* Nearest-neighbour resize, used for both img() widgets and nw::image(). */
@@ -512,6 +545,71 @@ static void vm_image_fit(uint16_t* dst, unsigned int max_dim,
     *out_w = dw;
     *out_h = dh;
 }
+
+/* Graphics-mode path/filename prompt for HolyC programs (GrInput). */
+static void vm_hc_input_redraw(int x, int y, int w,
+                               const char* prompt, const char* buf, int len)
+{
+    int prompt_len = 0, tx, avail, start, i;
+    char tail[128];
+
+    while (prompt[prompt_len]) prompt_len++;
+
+    graphics_begin();
+    fb_draw_rect(x, y, w, 28, 0x101820);
+    fb_draw_rect(x, y, w, 2, 0x3FA9C8);
+    fb_draw_rect(x, y + 26, w, 2, 0x3FA9C8);
+    fb_draw_text(x + 6, y + 10, prompt, 0x0066DDFF);
+
+    tx = x + 6 + prompt_len * 8;
+    avail = (x + w - 8 - tx) / 8;
+    if (avail < 1) avail = 1;
+    start = len - avail;
+    if (start < 0) start = 0;
+    for (i = 0; i + start < len && i < (int)sizeof(tail) - 1; i++)
+        tail[i] = buf[start + i];
+    tail[i] = '\0';
+    fb_draw_text(tx, y + 10, tail, 0x00FFFFFF);
+    fb_draw_rect(tx + (len - start) * 8, y + 9, 8, 10, 0x003FA9C8);
+    fb_cursor_draw_back(mouse_x(), mouse_y());
+
+    if (vm_window_active)
+        fb_subsurface_present();
+    else
+        fb_present();
+}
+
+static void vm_hc_input_read(int x, int y, int w, const char* prompt,
+                             char* out, int cap)
+{
+    int len = 0;
+    int key;
+
+    out[0] = '\0';
+    vm_hc_input_redraw(x, y, w, prompt, out, len);
+
+    for (;;)
+    {
+        key = keyboard_getkey();
+        if (key == VM_KEY_ENTER) break;
+        if (key == VM_KEY_ESC || key == 3) { out[0] = '\0'; break; }
+        if (key == VM_KEY_BACKSPACE)
+        {
+            if (len == 0) continue;
+            len--;
+            out[len] = '\0';
+        }
+        else if (key >= 32 && key < 127)
+        {
+            if (len + 1 >= cap) continue;
+            out[len++] = (char)key;
+            out[len] = '\0';
+        }
+        else continue;
+        vm_hc_input_redraw(x, y, w, prompt, out, len);
+    }
+}
+
 static void vm_gui_draw(void){
     if(!vm_gui_root_active) return;
     int x0=vm_window_dx, y0=vm_window_dy, w=vm_gui_root_w, h=vm_gui_root_h;
@@ -552,7 +650,9 @@ void nwo_vm_window_end(void)
 void nwo_vm_cancel_begin(void)
 {
     nwo_vm_state_push();
-    vm_cancel_enabled = 1;
+    /* the desktop shell is left only by logging out; Ctrl+C belongs to
+       the programs in its windows */
+    vm_cancel_enabled = !(desk_active() && !desk_in_task());
     vm_cancel_requested = 0;
     for (int i = 0; i < 16 && keyboard_take_ctrl_c(); i++) { }
 }
@@ -2112,6 +2212,216 @@ static int vm_scan_functions(
     return 1;
 }
 
+/* ---------- builtins of the HolyC applications (player, photos) ---------- */
+
+#include "../nwos_internal.h"
+
+#define VM_DIR_FILES 128
+static char vm_dir_path[VM_DIR_FILES][128];
+static char vm_dir_name[VM_DIR_FILES][MAX_FILENAME];
+static int vm_dir_count, vm_dir_current;
+
+static void vm_path_add(char* out, int cap, const char* text)
+{
+    int n = 0;
+    while (out[n]) n++;
+    while (*text && n + 1 < cap) out[n++] = *text++;
+    out[n] = '\0';
+}
+
+/* The files of a folder, sorted.  Given a file, its folder; the index of the
+   file itself is remembered. */
+static int vm_dir_open(const char* path)
+{
+    char dir[192], leaf[MAX_FILENAME], base[192];
+    int here = !path[0] || (path[0] == '.' && !path[1]);
+    int parent = here ? (int)current_dir : fs_resolve_dir_path(path);
+    if (path[0] == '~' && !path[1])
+    {
+        uint16_t back = current_dir;
+        fs_enter_user_home();
+        parent = current_dir;
+        current_dir = back;
+    }
+
+    leaf[0] = '\0';
+    if (parent < 0)
+    {
+        if (fs_split_file_path(path, dir, sizeof(dir), leaf))
+            parent = fs_resolve_dir_path(dir);
+        else
+        {
+            parent = current_dir;
+            leaf[0] = '\0';
+            vm_path_add(leaf, sizeof(leaf), path);
+        }
+    }
+    vm_dir_count = 0;
+    vm_dir_current = -1;
+    if (parent < 0) return 0;
+
+    uint16_t saved = current_dir;
+    current_dir = (uint16_t)parent;
+    base[0] = '\0';
+    vm_path_add(base, sizeof(base), fs_current_path());
+    current_dir = saved;
+    if (base[0] != '/' || base[1]) vm_path_add(base, sizeof(base), "/");
+
+    for (int i = 1; i < fs_dir_cap && vm_dir_count < VM_DIR_FILES; i++)
+    {
+        if (!directory[i].used || directory[i].type != FS_TYPE_FILE ||
+            directory[i].parent != parent) continue;
+        int at = vm_dir_count++;
+        while (at > 0 && strcmp(vm_dir_name[at - 1], directory[i].name) > 0)
+        {
+            vm_gui_strcpy(vm_dir_name[at], vm_dir_name[at - 1], MAX_FILENAME);
+            at--;
+        }
+        vm_gui_strcpy(vm_dir_name[at], directory[i].name, MAX_FILENAME);
+    }
+    for (int i = 0; i < vm_dir_count; i++)
+    {
+        vm_dir_path[i][0] = '\0';
+        vm_path_add(vm_dir_path[i], sizeof(vm_dir_path[i]), base);
+        vm_path_add(vm_dir_path[i], sizeof(vm_dir_path[i]), vm_dir_name[i]);
+        if (leaf[0] && strcmp(vm_dir_name[i], leaf) == 0) vm_dir_current = i;
+    }
+    return vm_dir_count;
+}
+
+/* Draw a picture into a box: zoom 100 fits it, rot counts quarter turns,
+   pan moves it.  Only the part inside the box is touched. */
+static int vm_image_view(const char* path, int bx, int by, int bw, int bh,
+                         int zoom, int rot, int panx, int pany)
+{
+    unsigned int iw = 0, ih = 0;
+    const uint16_t* img = vm_image_decode_file_cached(path, &iw, &ih);
+
+    graphics_begin();
+    if (bw <= 0 || bh <= 0) return 0;
+    fb_draw_rect(bx, by, bw, bh, 0x00181818);
+    if (!img || !iw || !ih) return 0;
+
+    rot &= 3;
+    int rw = (rot & 1) ? (int)ih : (int)iw;
+    int rh = (rot & 1) ? (int)iw : (int)ih;
+    long long dw = bw, dh = (long long)rh * bw / rw;
+    if (dh > bh) { dh = bh; dw = (long long)rw * bh / rh; }
+    if (dw > rw) { dw = rw; dh = rh; }          /* small pictures: 1:1 */
+    if (zoom < 10) zoom = 10;
+    if (zoom > 1000) zoom = 1000;
+    dw = dw * zoom / 100;
+    dh = dh * zoom / 100;
+    if (dw < 1 || dh < 1) return 1;
+
+    int left = bx + (bw - (int)dw) / 2 + panx;
+    int top = by + (bh - (int)dh) / 2 + pany;
+    for (int y = by; y < by + bh; y++)
+    {
+        if (y < top || y >= top + dh) continue;
+        int v = (int)((long long)(y - top) * rh / dh);
+        for (int x = bx; x < bx + bw; x++)
+        {
+            if (x < left || x >= left + dw) continue;
+            int u = (int)((long long)(x - left) * rw / dw);
+            int sx = u, sy = v;
+            if (rot == 1) { sx = v; sy = (int)ih - 1 - u; }
+            else if (rot == 2) { sx = (int)iw - 1 - u; sy = (int)ih - 1 - v; }
+            else if (rot == 3) { sx = (int)iw - 1 - v; sy = u; }
+            unsigned int p = img[sy * (int)iw + sx];
+            if (p == NW_IMAGE_TRANSPARENT) continue;
+            unsigned int r = (p >> 11) & 31u, g = (p >> 5) & 63u, b = p & 31u;
+            fb_draw_rect(x, y, 1, 1, ((r << 3 | r >> 2) << 16) |
+                                     ((g << 2 | g >> 4) << 8) | (b << 3 | b >> 2));
+        }
+    }
+    return 1;
+}
+
+static int vm_app_op(NwoVM* vm_state, unsigned char sub)
+{
+    VmValue v, out;
+    int a[8], result = 0;
+    char path[256], app[64];
+
+    switch (sub)
+    {
+        case G3D_AU_OPEN:
+            if (!vm_pop_string(vm_state, path, sizeof(path))) return 0;
+            result = audio_file_open(path);
+            desk_task_owns_audio();
+            break;
+        case G3D_AU_CTL:
+            for (int k = 1; k >= 0; k--)
+            {
+                if (!vm_pop(vm_state, &v)) return 0;
+                a[k] = vm_to_int(&v);
+            }
+            audio_player_service();
+            if (a[0] == 1) audio_file_toggle();
+            else if (a[0] == 2) audio_player_stop();
+            else if (a[0] == 3) audio_file_seek(a[1]);
+            else if (a[0] == 4) result = audio_file_position();
+            else if (a[0] == 5) result = audio_file_state();
+            else if (a[0] == 6) audio_set_volume(a[1]);
+            else if (a[0] == 7) result = audio_volume();
+            break;
+        case G3D_DIR_OPEN:
+            if (!vm_pop_string(vm_state, path, sizeof(path))) return 0;
+            result = vm_dir_open(path);
+            break;
+        case G3D_DIR_NAME:
+        case G3D_DIR_SHORT:
+        {
+            unsigned int len = 0;
+            if (!vm_pop(vm_state, &v)) return 0;
+            int i = vm_to_int(&v);
+            const char* text = i < 0 || i >= vm_dir_count ? ""
+                             : sub == G3D_DIR_NAME ? vm_dir_path[i] : vm_dir_name[i];
+            while (text[len]) len++;
+            out.type = VM_STRING;
+            out.as.string = text;
+            out.string_length = len;
+            return vm_push(vm_state, out);
+        }
+        case G3D_DIR_INDEX:
+            result = vm_dir_current;
+            break;
+        case G3D_IMG_VIEW:
+            for (int k = 7; k >= 0; k--)
+            {
+                if (!vm_pop(vm_state, &v)) return 0;
+                a[k] = vm_to_int(&v);
+            }
+            if (!vm_pop_string(vm_state, path, sizeof(path))) return 0;
+            result = vm_image_view(path, a[0], a[1], a[2], a[3],
+                                   a[4], a[5], a[6], a[7]);
+            break;
+        case G3D_OPEN_WITH:
+        {
+            char command[200];
+            if (!vm_pop_string(vm_state, path, sizeof(path))) return 0;
+            if (!vm_pop_string(vm_state, app, sizeof(app))) return 0;
+            command[0] = '\0';
+            vm_path_add(command, sizeof(command), "openAs \"");
+            vm_path_add(command, sizeof(command), path);
+            vm_path_add(command, sizeof(command), "\" ");
+            vm_path_add(command, sizeof(command), app);
+            desk_request_open(command, app);
+            result = desk_in_task();
+            break;
+        }
+        case G3D_WHEEL:
+            result = mouse_take_wheel();
+            break;
+        default:
+            print("[NWO VM] Unknown application operation.\n");
+            return 0;
+    }
+    vm_set_int(&out, result);
+    return vm_push(vm_state, out);
+}
+
 int nwo_execute(
     NwoProgram* program)
 {
@@ -2150,6 +2460,7 @@ int nwo_execute(
     vm_array_string_used = 0;
     vm_literal_next = 0;
     hc_heap_reset();
+    nw_game_reset();
 
     vm.text_color = 7;
     set_color(vm.text_color);
@@ -2171,6 +2482,7 @@ int nwo_execute(
         if (++vm_yield_counter > 4096)
         {
             vm_yield_counter = 0;
+            desk_maybe_yield();
             /* let Ctrl+C reach programs that never read the keyboard */
             if (vm_cancel_enabled)
                 keyboard_poll_hw();
@@ -2180,7 +2492,7 @@ int nwo_execute(
         {
             int k = keyboard_pollkey();
             if (vm_cancel_enabled && (vm_cancel_requested || keyboard_take_ctrl_c()))
-            { vm.result = -2; vm.running = 0; break; }
+            { vm_cancel_requested = 1; vm.result = -2; vm.running = 0; break; }
             if (k == 271 && (keyboard_get_modifiers() & (KEY_MOD_LALT|KEY_MOD_RALT)))
             { vm.running = 0; vm.result = 0; break; }
             if (k != 0 && vm_gui_focus > 0 && vm_gui_focus < VM_GUI_MAX_WIDGETS && vm_gui_widgets[vm_gui_focus].used)
@@ -2241,6 +2553,7 @@ int nwo_execute(
         if (vm_cancel_enabled &&
             (vm_cancel_requested || keyboard_take_ctrl_c()))
         {
+            vm_cancel_requested = 1;
             vm.result = -2;
             vm.running = 0;
             break;
@@ -3065,7 +3378,8 @@ int nwo_execute(
                 VmValue v;
                 if (!vm_pop_string(&vm, name, sizeof(name))) return -1;
                 v.type = VM_INT;
-                v.as.integer = nwo_default_window(name, name);
+                v.as.integer = desk_active() ? desk_open_file(name, 0)
+                                             : nwo_default_window(name, name);
                 if (!vm_push(&vm, v)) return -1;
                 break;
             }
@@ -3074,7 +3388,10 @@ int nwo_execute(
                 char name[256];
                 VmValue v;
                 if (!vm_pop_string(&vm, name, sizeof(name))) return -1;
-                gui_term_pending_run(name);
+                if (desk_active())
+                    desk_open_file(name, 0);
+                else
+                    gui_term_pending_run(name);
                 v.type = VM_INT;
                 v.as.integer = 1;
                 if (!vm_push(&vm, v)) return -1;
@@ -3294,13 +3611,15 @@ int nwo_execute(
                 if (!vm_pop(&vm, &x)) return -1;
                 if (!vm_pop_string(&vm, path, sizeof(path))) return -1;
 
-                if (vm_image_decode_file_cached(path, &iw, &ih) == 0)
+                uint16_t* img = vm_image_decode_file_cached(path, &iw, &ih);
+                if (img)
                 {
                     int dw = vm_to_int(&width);
                     int dh = vm_to_int(&height);
                     int px = vm_to_int(&x);
                     int py = vm_to_int(&y);
 
+                    graphics_begin();
                     if (dw <= 0) dw = (int)iw;
                     if (dh <= 0) dh = (int)ih;
                     if (dw > (int)NW_IMAGE_MAX_WIDTH) dw = (int)NW_IMAGE_MAX_WIDTH;
@@ -3308,12 +3627,12 @@ int nwo_execute(
 
                     if (dw == (int)iw && dh == (int)ih)
                     {
-                        fb_draw_image_transparent(px, py, vm_image_pixels, (int)iw, (int)ih);
+                        fb_draw_image_transparent(px, py, img, (int)iw, (int)ih);
                     }
                     else
                     {
                         vm_image_resize(vm_image_scaled, (unsigned int)dw, (unsigned int)dh,
-                                        vm_image_pixels, iw, ih);
+                                        img, iw, ih);
                         fb_draw_image_transparent(px, py, vm_image_scaled, dw, dh);
                     }
                     result = 1;
@@ -3327,6 +3646,8 @@ int nwo_execute(
             {
                 VmValue path_val, h_val, w_val, y_val, x_val;
                 char path[256];
+                char full_path[256];
+                const char* cwd;
                 unsigned int encoded_size = 0;
                 int result = 0;
                 int x, y;
@@ -3349,18 +3670,180 @@ int nwo_execute(
                 if (x < 0) x = 0;
                 if (y < 0) y = 0;
 
-                if (fb_read_rgb(x, y, w, h, vm_save_rgb))
+                /* Relative save names are resolved from the caller's current
+                 * directory. Absolute and drive-qualified paths stay unchanged. */
+                if (path[0] == '/' ||
+                    ((((path[0] >= 'A' && path[0] <= 'Z') ||
+                       (path[0] >= 'a' && path[0] <= 'z')) &&
+                      path[1] == ':')))
+                {
+                    unsigned int i = 0;
+                    while (path[i] && i < sizeof(full_path) - 1)
+                    {
+                        full_path[i] = path[i];
+                        i++;
+                    }
+                    full_path[i] = '\0';
+                    if (path[i] != '\0')
+                        full_path[0] = '\0';
+                }
+                else
+                {
+                    unsigned int i = 0, j = 0;
+                    cwd = fs_current_path();
+                    if (!cwd) cwd = "/";
+                    while (cwd[i] && i < sizeof(full_path) - 2)
+                    {
+                        full_path[i] = cwd[i];
+                        i++;
+                    }
+                    if (i > 0 && full_path[i - 1] != '/')
+                        full_path[i++] = '/';
+                    while (path[j] && i < sizeof(full_path) - 1)
+                        full_path[i++] = path[j++];
+                    full_path[i] = '\0';
+                    if (path[j] != '\0')
+                        full_path[0] = '\0';
+                }
+
+                if (full_path[0] && fb_read_rgb(x, y, w, h, vm_save_rgb))
                 {
                     int ok = (opcode == OP_GR_SAVE_PNG)
                         ? nw_png_encode_rgb(vm_save_rgb, w, h, vm_save_out,
                                             sizeof(vm_save_out), &encoded_size)
                         : nw_jpeg_encode_rgb(vm_save_rgb, w, h, vm_save_out,
-                                             sizeof(vm_save_out), &encoded_size);
+                                              sizeof(vm_save_out), &encoded_size);
                     if (ok)
-                        result = fs_write_binary_path(path, vm_save_out, encoded_size);
+                        result = fs_write_binary_path(full_path, vm_save_out, encoded_size);
                 }
 
                 { VmValue v; v.type = VM_INT; v.as.integer = result; if (!vm_push(&vm, v)) return -1; }
+                break;
+            }
+            case OP_GR_LOAD_IMAGE:
+            {
+                /* GrLoadImage(x, y, w, h, path): decode PNG/JPG and fit to box. */
+                VmValue path_val, h_val, w_val, y_val, x_val;
+                char path[256];
+                unsigned int iw = 0, ih = 0, dw, dh;
+                uint16_t* img;
+                int bx, by, bw, bh, px, py, result = 0;
+
+                if (!vm_pop_string(&vm, path, sizeof(path)) ||
+                    !vm_pop(&vm, &h_val) || !vm_pop(&vm, &w_val) ||
+                    !vm_pop(&vm, &y_val) || !vm_pop(&vm, &x_val))
+                    return -1;
+
+                bx = vm_to_int(&x_val);
+                by = vm_to_int(&y_val);
+                bw = vm_to_int(&w_val);
+                bh = vm_to_int(&h_val);
+                img = vm_image_decode_file_cached(path, &iw, &ih);
+                if (img && bw > 0 && bh > 0 && iw > 0 && ih > 0)
+                {
+                    if ((uint64_t)iw * (unsigned int)bh >
+                        (uint64_t)ih * (unsigned int)bw)
+                    {
+                        dw = (unsigned int)bw;
+                        dh = (unsigned int)(((uint64_t)ih * (unsigned int)bw) / iw);
+                    }
+                    else
+                    {
+                        dh = (unsigned int)bh;
+                        dw = (unsigned int)(((uint64_t)iw * (unsigned int)bh) / ih);
+                    }
+                    if (dw == 0) dw = 1;
+                    if (dh == 0) dh = 1;
+                    px = bx + ((int)bw - (int)dw) / 2;
+                    py = by + ((int)bh - (int)dh) / 2;
+
+                    graphics_begin();
+                    fb_draw_rect(bx, by, bw, bh, 0x00FFFFFF);
+                    if (dw == iw && dh == ih)
+                        fb_draw_image_transparent(px, py, img, (int)dw, (int)dh);
+                    else if (dw <= NW_IMAGE_MAX_WIDTH && dh <= NW_IMAGE_MAX_HEIGHT)
+                    {
+                        vm_image_resize(vm_image_scaled, dw, dh, img, iw, ih);
+                        fb_draw_image_transparent(px, py, vm_image_scaled,
+                                                  (int)dw, (int)dh);
+                    }
+                    result = 1;
+                }
+
+                { VmValue v; v.type = VM_INT; v.as.integer = result; if (!vm_push(&vm, v)) return -1; }
+                break;
+            }
+            case OP_GR_INPUT:
+            {
+                /* GrInput(x, y, w, prompt): graphics-mode path/filename prompt. */
+                VmValue prompt_val, w_val, y_val, x_val;
+                char prompt[128], out[256];
+                char* dst;
+                VmValue v;
+                int n = 0;
+
+                if (!vm_pop_string(&vm, prompt, sizeof(prompt)) ||
+                    !vm_pop(&vm, &w_val) || !vm_pop(&vm, &y_val) ||
+                    !vm_pop(&vm, &x_val))
+                    return -1;
+
+                vm_hc_input_read(vm_to_int(&x_val), vm_to_int(&y_val),
+                                 vm_to_int(&w_val), prompt, out, sizeof(out));
+
+                dst = hc_tmpstr();
+                while (out[n] && n < NWO_INPUT_SIZE - 1)
+                {
+                    dst[n] = out[n];
+                    n++;
+                }
+                dst[n] = '\0';
+                v.type = VM_STRING;
+                v.as.string = dst;
+                v.string_length = (unsigned int)n;
+                if (!vm_push(&vm, v)) return -1;
+                break;
+            }
+            case OP_GR_CURSOR:
+            {
+                /* GrCursor(x, y): flicker-free backbuffer cursor. */
+                VmValue y_val, x_val;
+                if (!vm_pop(&vm, &y_val) || !vm_pop(&vm, &x_val)) return -1;
+                fb_cursor_draw_back(vm_to_int(&x_val), vm_to_int(&y_val));
+                /* every builtin leaves a result: the compiler pops it */
+                { VmValue v; v.type = VM_INT; v.string_length = 0; v.as.integer = 0;
+                  if (!vm_push(&vm, v)) return -1; }
+                break;
+            }
+            case OP_STR_ENDS:
+            {
+                /* StrEnds(s, suffix): case-insensitive suffix match. */
+                VmValue suffix_val, str_val, r;
+                char str[256], suffix[64];
+                unsigned int sl, el;
+                int match = 0, i;
+
+                if (!vm_pop_string(&vm, suffix, sizeof(suffix)) ||
+                    !vm_pop_string(&vm, str, sizeof(str)))
+                    return -1;
+
+                sl = (unsigned int)strlen(str);
+                el = (unsigned int)strlen(suffix);
+                if (el > 0 && sl >= el)
+                {
+                    match = 1;
+                    for (i = 0; i < (int)el; i++)
+                    {
+                        int ca = (unsigned char)str[sl - el + i];
+                        int cb = (unsigned char)suffix[i];
+                        if (ca >= 'A' && ca <= 'Z') ca += 'a' - 'A';
+                        if (cb >= 'A' && cb <= 'Z') cb += 'a' - 'A';
+                        if (ca != cb) { match = 0; break; }
+                    }
+                }
+                r.type = VM_INT;
+                r.string_length = 0;
+                r.as.integer = match;
+                if (!vm_push(&vm, r)) return -1;
                 break;
             }
             case OP_DISK_COUNT:
@@ -4013,13 +4496,17 @@ int nwo_execute(
                 {
                     res.type = VM_INT;
                     res.string_length = 0;
-                    res.as.integer = gui_term_shi(vm_to_int(&sop),
-                                                  vm_to_int(&sarg));
+                    int code = vm_to_int(&sop);
+                    res.as.integer = code >= 100
+                        ? desk_shi(code, vm_to_int(&sarg))
+                        : gui_term_shi(code, vm_to_int(&sarg));
                 }
                 else
                 {
-                    const char* str = gui_term_shs(vm_to_int(&sop),
-                                                   vm_to_int(&sarg));
+                    int code = vm_to_int(&sop);
+                    const char* str = code >= 100
+                        ? desk_shs(code, vm_to_int(&sarg))
+                        : gui_term_shs(code, vm_to_int(&sarg));
                     unsigned int n = 0;
 
                     while (str[n]) n++;
@@ -4199,6 +4686,12 @@ int nwo_execute(
                     break;
                 }
 
+                if (sub >= G3D_APP_FIRST)
+                {
+                    if (!vm_app_op(&vm, sub)) return -1;
+                    break;
+                }
+
                 if (sub >= G3D_KEYDOWN)
                 {
                     VmValue r;
@@ -4208,6 +4701,12 @@ int nwo_execute(
                         result = vm_argc;
                     else if (sub == G3D_TIME_MS)
                         result = (int)timer_ms();
+                    else if (sub == G3D_NE_LOAD)
+                    {
+                        char path[256];
+                        if (!vm_pop_string(&vm, path, sizeof(path))) return -1;
+                        result = nw_game_load(path);
+                    }
                     else if (sub == G3D_SOUND)
                     {
                         if (!vm_pop(&vm, &v)) return -1;
@@ -4324,8 +4823,10 @@ int nwo_execute(
                 }
 
                 n = sub == G3D_TRI ? 10 : sub == G3D_CAMERA ? 6 :
-                    sub == G3D_CLEAR || sub == G3D_MOUSE ? 1 :
-                    sub == G3D_CAMERA_AT || sub == G3D_ROTATE ? 3 : 0;
+                    sub == G3D_CLEAR || sub == G3D_MOUSE ||
+                    sub == G3D_FOV ? 1 :
+                    sub == G3D_CAMERA_AT || sub == G3D_ROTATE ? 3 :
+                    sub == G3D_NE_DRAW ? 6 : sub == G3D_NE_FREE ? 1 : 0;
                 for (k = n - 1; k >= 0; k--)
                 {
                     if (!vm_pop(&vm, &v)) return -1;
@@ -4341,10 +4842,13 @@ int nwo_execute(
                     case G3D_CLEAR:      g3d_clear((unsigned int)a[0]); break;
                     case G3D_CAMERA_AT:  g3d_camera_at(a[0], a[1], a[2]); break;
                     case G3D_ROTATE:     g3d_rotate(a[0], a[1], a[2]); break;
+                    case G3D_FOV:        g3d_set_fov(a[0]); break;
                     case G3D_MOUSE:      fb_set_program_mouse(a[0]); break;
                     case G3D_DRAW_MESH:  g3d_draw_mesh(); break;
                     case G3D_SHOW:       graphics_begin(); g3d_show(); break;
                     case G3D_CLOSE:      hc_close_requested = 1; break;
+                    case G3D_NE_DRAW:    nw_game_draw(a[0], a[1], a[2], a[3], a[4], a[5]); break;
+                    case G3D_NE_FREE:    nw_game_free(a[0]); break;
                     default:
                         print("[NWO VM] Unknown 3D operation.\n");
                         return -1;
@@ -4440,12 +4944,9 @@ int nwo_execute(
                 index = vm_to_int(&slot);
                 if (index >= 0 && index < VM_TEX_SLOTS)
                 {
-                    unsigned int size = 0;
-                    if (fs_read_binary_path(file, vm_image_file,
-                                            sizeof(vm_image_file), &size) &&
-                        nw_image_decode(vm_image_file, size, vm_image_pixels,
-                                        NW_IMAGE_MAX_WIDTH * NW_IMAGE_MAX_HEIGHT,
-                                        &w, &h) == 0 && w && h)
+                    if (vm_image_decode_file(file, vm_image_pixels,
+                                             NW_IMAGE_MAX_WIDTH * NW_IMAGE_MAX_HEIGHT,
+                                             &w, &h) == 0)
                     {
                         vm_image_resize(vm_tex_pixels[index], VM_TEX_DIM, VM_TEX_DIM,
                                         vm_image_pixels, w, h);

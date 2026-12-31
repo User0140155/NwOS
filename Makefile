@@ -70,6 +70,7 @@ KERNEL_CFLAGS := \
 SOURCES_REL := \
     sys/kernel/kernel.c \
     sys/kernel/usermode.c \
+    sys/kernel/video/gma_vga.c \
     sys/kernel/boot/boot_menu.c \
     sys/kernel/boot/boot_system.c \
     sys/kernel/boot/keyboard_input_test.c \
@@ -146,6 +147,9 @@ SOURCES_REL := \
     sys/kernel/security/sha256_final.c \
     sys/kernel/security/sha256_transform.c \
     sys/kernel/shell/cd_path.c \
+    sys/kernel/recovery/nwlz.c \
+    sys/kernel/recovery/sysback.c \
+    sys/kernel/recovery/recovery.c \
     sys/kernel/shell/cmd_disks.c \
     sys/kernel/shell/cmd_hexedit.c \
     sys/kernel/shell/cmd_drive.c \
@@ -165,11 +169,16 @@ SOURCES_REL := \
     sys/kernel/sysinfo/nwfetch.c \
     sys/kernel/sysinfo/print_gpu.c \
     sys/kernel/term/gui_term.c \
+    sys/kernel/desk/desk.c sys/kernel/desk/desktop.c sys/kernel/desk/notepad.c sys/kernel/desk/usbview.c sys/kernel/desk/taskmgr.c \
+    sys/kernel/usbfs/fat.c \
+    sys/kernel/usbfs/ntfs.c \
+    sys/kernel/usbfs/usbfs.c \
     sys/kernel/term/gui_dialog.c \
     sys/kernel/term/new_line.c \
     sys/kernel/term/print.c \
     sys/kernel/term/putchar_os.c \
     sys/kernel/term/render_view.c \
+    sys/kernel/term/theme.c \
     sys/kernel/nwo_loader.c \
     sys/kernel/panic/kernelpanic.c \
     sys/kernel/nwoloader/nwo_vm.c \
@@ -187,8 +196,10 @@ SOURCES_REL := \
     drivers/disk.c \
     drivers/ahci.c \
     sys/kernel/network/e1000.c \
+    sys/kernel/network/e1000e.c \
     sys/kernel/network/rtl8139.c \
     sys/kernel/network/rtl8169.c \
+    sys/kernel/network/rtl8125.c \
     sys/kernel/network/ne2k.c \
     sys/kernel/network/pcnet.c \
     sys/kernel/network/rtl8822.c \
@@ -229,7 +240,9 @@ SOURCES_REL := \
     sys/kernel/shell/cmd_convert.c \
     sys/kernel/shell/cmd_connect.c \
     sys/kernel/shell/cmd_watch.c \
-    sys/kernel/fs/iso9660.c
+    sys/kernel/fs/iso9660.c \
+    sys/kernel/engine/nw3d.c \
+    sys/kernel/engine/nwengine.c
 
 # Optional local driver.
 ifneq ($(wildcard $(ROOT)/drivers/touchpad.c),)
@@ -254,7 +267,9 @@ GRUB_ESP_CFG := $(ROOT)/boot/grub/grub-esp.cfg
 GRUB_ESP_EFI := $(BUILD)/grub-esp/BOOTX64.EFI
 ESP_IMAGE := $(BUILD)/nwos-esp.img
 ROOTFS_IMAGE := $(BUILD)/rootfs.bin
-ROOTFS_SOURCES := $(shell find $(ROOT)/sys/rootfs -type f 2>/dev/null | sort)
+# Names with ':' (Windows "file:Zone.Identifier" leftovers), spaces or '%'
+# break make's rule syntax ("multiple target patterns"), so leave them out.
+ROOTFS_SOURCES := $(shell find $(ROOT)/sys/rootfs -type f ! -name '*:*' ! -name '* *' ! -name '*%*' 2>/dev/null | sort)
 ESP_MAX_SECTORS := 1048576
 
 # Optional TempleOS-style Shift+F7 passage corpus (UTF-8, one verse per line).

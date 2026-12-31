@@ -5,6 +5,8 @@
 #include "rtl8169.h"
 #include "ne2k.h"
 #include "pcnet.h"
+#include "rtl8822.h"
+#include "rtl8125.h"
 #include "timer.h"
 #include "pci.h"
 
@@ -21,6 +23,8 @@ void print_success(const char* text);
 int strncmp(const char* a, const char* b, int n);
 
 static const nic_driver_t *nic = 0;
+static char net_detected_name[96] = "none";
+static int net_detected = 0;
 
 static u8  my_mac[6];
 static u32 my_ip   = 0x0A00020FU;      /* 10.0.2.15  (QEMU usernet default) */
@@ -112,6 +116,37 @@ static void print_mac(const u8* m)
         if (i < 5)
             putchar_os(':');
     }
+}
+
+static void n_strcpy(char *dst, const char *src, unsigned int max)
+{
+    unsigned int i = 0;
+    if (!dst || max == 0) return;
+    if (!src) { dst[0] = 0; return; }
+    while (src[i] && i + 1 < max) { dst[i] = src[i]; i++; }
+    dst[i] = 0;
+}
+
+static void n_strcat(char *dst, const char *src, unsigned int max)
+{
+    unsigned int i = 0, j = 0;
+    if (!dst || max == 0) return;
+    while (dst[i] && i + 1 < max) i++;
+    if (!src) return;
+    while (src[j] && i + 1 < max) { dst[i++] = src[j++]; }
+    dst[i] = 0;
+}
+
+static void append_hex16(char *dst, unsigned int max, unsigned int v)
+{
+    char tmp[5];
+    const char hex[] = "0123456789ABCDEF";
+    tmp[0] = hex[(v >> 12) & 0xF];
+    tmp[1] = hex[(v >> 8) & 0xF];
+    tmp[2] = hex[(v >> 4) & 0xF];
+    tmp[3] = hex[v & 0xF];
+    tmp[4] = 0;
+    n_strcat(dst, tmp, max);
 }
 
 static void print_ms(u64 us)
@@ -922,16 +957,188 @@ static void tcp_close(void)
     tcp_state = TCP_CLOSED;
 }
 
+static const struct { unsigned short vendor; unsigned short device; const char *name; } known_net_ids[] = {
+    {0x10EC,0x8139,"Realtek RTL8139/810x Fast Ethernet"},
+    {0x10EC,0x8136,"Realtek RTL8101/8102/8106E Fast Ethernet (TP-Link TG-3468/TF-3239 family)"},
+    {0x10EC,0x8161,"Realtek RTL8161 Gigabit Ethernet"},
+    {0x10EC,0x8167,"Realtek RTL8169/8167 Gigabit Ethernet"},
+    {0x10EC,0x8168,"Realtek RTL8168/8111 Gigabit Ethernet (TP-Link TG-3468 family)"},
+    {0x10EC,0x8169,"Realtek RTL8169 Gigabit Ethernet"},
+    {0x10EC,0x8125,"Realtek RTL8125 2.5GbE (TP-Link TX201/TX401 family)"},
+    {0x10EC,0x8126,"Realtek RTL8126 5GbE"},
+    {0x10EC,0x8162,"Realtek RTL8168KB"},
+    {0x10EC,0xC822,"Realtek RTL8822CE Wi-Fi"},
+    {0x10EC,0xB822,"Realtek RTL8822BE Wi-Fi"},
+    {0x8086,0x100E,"Intel 82540EM Gigabit (e1000)"},
+    {0x8086,0x100F,"Intel 82545EM Gigabit (e1000)"},
+    {0x8086,0x10D3,"Intel 82574L Gigabit (e1000)"},
+    {0x8086,0x153A,"Intel I217-LM Gigabit (e1000)"},
+    {0x8086,0x15A3,"Intel Ethernet Connection I218-V (e1000)"},
+    {0x1022,0x2000,"AMD PCnet FAST III (Am79C973)"},
+    {0x1022,0x2001,"AMD PCnet PCI II"},
+    {0x1050,0x0940,"NE2000-compatible PCI Ethernet"},
+    {0x1050,0x5A5A,"Winbond NE2000-compatible"},
+    {0x1186,0x1300,"D-Link DFE-530TX (via-rhine compat)"},
+    {0,0,0}
+};
+
+static const char *pci_vendor_name(unsigned short v)
+{
+    switch (v) {
+        case 0x10EC: return "Realtek";
+        case 0x8086: return "Intel";
+        case 0x1022: return "AMD";
+        case 0x1050: return "Winbond";
+        case 0x1186: return "D-Link";
+        case 0x14E4: return "Broadcom";
+        case 0x1969: return "Qualcomm Atheros";
+        case 0x168C: return "Atheros";
+        case 0x10DE: return "NVIDIA";
+        case 0x1AF4: return "Red Hat (virtio)";
+        case 0x1234: return "QEMU";
+        default: return "Unknown";
+    }
+}
+
+static void net_detect_adapter_name(void)
+{
+    pci_dev_t list[64];
+    int n = pci_scan(list, 64);
+    net_detected_name[0] = 0;
+
+    for (int pass = 0; pass < 2; pass++) {
+        for (int i = 0; i < n; i++) {
+            int is_eth = (list[i].class_code == 0x02 && list[i].subclass == 0x00);
+            int is_wifi = (list[i].class_code == 0x02 && (list[i].subclass == 0x80 || list[i].subclass == 0x00));
+            if (pass == 0 && !is_eth) continue;
+            if (pass == 1 && list[i].class_code != 0x02) continue;
+
+            const char *name = 0;
+            for (int k = 0; known_net_ids[k].name; k++) {
+                if (known_net_ids[k].vendor == list[i].vendor_id &&
+                    known_net_ids[k].device == list[i].device_id) { name = known_net_ids[k].name; break; }
+            }
+
+            char buf[96];
+            buf[0] = 0;
+            if (name) {
+                n_strcpy(buf, name, sizeof(buf));
+            } else {
+                n_strcpy(buf, pci_vendor_name(list[i].vendor_id), sizeof(buf));
+                n_strcat(buf, " network controller ", sizeof(buf));
+                n_strcat(buf, "(VID:", sizeof(buf));
+                append_hex16(buf, sizeof(buf), list[i].vendor_id);
+                n_strcat(buf, " DID:", sizeof(buf));
+                append_hex16(buf, sizeof(buf), list[i].device_id);
+                n_strcat(buf, ")", sizeof(buf));
+            }
+
+            {
+                uint32_t subsys = pci_read32(list[i].bus, list[i].slot, list[i].func, 0x2C);
+                uint16_t subsys_vendor = (uint16_t)(subsys & 0xFFFFu);
+                uint16_t subsys_device = (uint16_t)(subsys >> 16);
+                if (subsys_vendor == 0x7470u) {
+                    n_strcat(buf, " [TP-Link sub:", sizeof(buf));
+                    append_hex16(buf, sizeof(buf), subsys_device);
+                    n_strcat(buf, "]", sizeof(buf));
+                }
+                (void)subsys_device;
+            }
+
+            n_strcpy(net_detected_name, buf, sizeof(net_detected_name));
+            net_detected = 1;
+            return;
+        }
+    }
+
+    if (rtl8822_present()) {
+        n_strcpy(net_detected_name, rtl8822_detected_name(), sizeof(net_detected_name));
+        net_detected = 1;
+        return;
+    }
+
+    n_strcpy(net_detected_name, "no PCI network adapter detected", sizeof(net_detected_name));
+    net_detected = 1;
+}
+
+int net_detect(void)
+{
+    timer_init();
+    net_detect_adapter_name();
+
+    if (net_state == 1 && nic) return 1;
+
+    static const nic_driver_t *drivers[] = {
+        &e1000_driver,
+        &rtl8125_driver,
+        &rtl8169_driver,
+        &rtl8139_driver,
+        &ne2k_driver,
+        &pcnet_driver,
+        0
+    };
+
+    for (int i = 0; drivers[i]; i++) {
+        if (drivers[i]->probe() == 0) {
+            nic = drivers[i];
+            n_copy(my_mac, nic->mac(), 6);
+            net_state = 1;
+            return 1;
+        }
+    }
+
+    (void)rtl8822_present();
+    return 0;
+}
+
+int net_is_ready(void) { return (net_state == 1 && nic) ? 1 : 0; }
+
+const char *net_active_driver_name(void)
+{
+    if (net_state == 1 && nic && nic->name) return nic->name;
+    if (rtl8822_present()) return "rtl8822 (wifi, no net stack)";
+    return "none";
+}
+
+const char *net_detected_adapter_name(void)
+{
+    if (!net_detected) net_detect_adapter_name();
+    return net_detected_name;
+}
+
+const unsigned char *net_mac_addr(void) { return my_mac; }
+
+int net_link_status(void)
+{
+    if (net_state == 1 && nic) return nic->link_up() ? 1 : 0;
+    return 0;
+}
+
+void net_format_mac(char *out, unsigned int out_sz)
+{
+    static const char hex[] = "0123456789abcdef";
+    if (!out || out_sz < 18) { if (out && out_sz) out[0]=0; return; }
+    const u8 *m = my_mac;
+    int p = 0;
+    for (int i = 0; i < 6; i++) {
+        out[p++] = hex[(m[i] >> 4) & 0xF];
+        out[p++] = hex[m[i] & 0xF];
+        if (i < 5) out[p++] = ':';
+    }
+    out[p] = 0;
+}
+
 static int net_ensure(void)
 {
     if (net_state == 1 && nic)
         return 1;
 
     timer_init();
+    net_detect_adapter_name();
 
-    /* Try supported wired NIC drivers in order */
     static const nic_driver_t *drivers[] = {
         &e1000_driver,
+        &rtl8125_driver,
         &rtl8169_driver,
         &rtl8139_driver,
         &ne2k_driver,
@@ -953,12 +1160,17 @@ static int net_ensure(void)
     if (!nic)
     {
         print_error("No supported network card found.\n");
-        print("Supported wired drivers: Intel e1000, Realtek RTL8169/8168/8111, RTL8139, NE2000 (RTL8029), AMD PCnet\n");
+        print("Detected adapter: "); print(net_detected_adapter_name()); print("\n");
+        print("Supported wired drivers: Intel e1000, Realtek RTL8125/8126 (TP-Link TX201/TX401), RTL8169/8168/8111 (TP-Link TG-3468), RTL8139/810x (TP-Link TF-3239), NE2000, AMD PCnet\n");
         print("QEMU examples:\n");
         print("  -nic user,model=e1000\n");
         print("  -nic user,model=rtl8139\n");
         print("  -nic user,model=ne2k_pci\n");
         print("  -nic user,model=pcnet\n");
+        if (rtl8822_present()) {
+            print("Wi-Fi detected (no data path yet): ");
+            print(rtl8822_detected_name()); print("\n");
+        }
         print("(type 'lspci' to see what is attached)\n");
         return 0;
     }
@@ -992,16 +1204,32 @@ static int net_ensure(void)
 
 void net_info(void)
 {
+    net_detect();
     if (!net_ensure())
+    {
+        print("\n  Adapter: "); print(net_detected_adapter_name()); print("\n");
+        print("  Driver:  "); print(net_active_driver_name()); print("\n");
+        if (rtl8822_present()) {
+            print("  Wi-Fi:   "); print(rtl8822_detected_name());
+            print(rtl8822_initialized() ? " [pci initialized]" : " [detected]"); print("\n");
+        }
+        print("\n");
         return;
+    }
 
-    print("\n  NIC:   "); print(nic->name); print("\n");
-    print("  MAC:   "); print_mac(my_mac); print("\n");
-    print("  Link:  "); print(nic->link_up() ? "up" : "down"); print("\n");
-    print("  IP:    "); print_ip(my_ip); print("\n");
-    print("  Mask:  "); print_ip(my_mask); print("\n");
-    print("  GW:    "); print_ip(my_gw); print("\n");
-    print("  DNS:   "); print_ip(my_dns); print("\n\n");
+    print("\n  Adapter: "); print(net_detected_adapter_name()); print("\n");
+    print("  Driver:  "); print(nic->name); print("\n");
+    print("  MAC:     "); print_mac(my_mac); print("\n");
+    print("  Link:    "); print(nic->link_up() ? "up" : "down"); print("\n");
+    print("  IP:      "); print_ip(my_ip); print("\n");
+    print("  Mask:    "); print_ip(my_mask); print("\n");
+    print("  GW:      "); print_ip(my_gw); print("\n");
+    print("  DNS:     "); print_ip(my_dns); print("\n");
+    if (rtl8822_present()) {
+        print("  Wi-Fi:   "); print(rtl8822_detected_name());
+        print(rtl8822_initialized() ? " [pci initialized]" : " [detected]"); print("\n");
+    }
+    print("\n");
 }
 
 static int parse_ip(const char* s, u32* out)

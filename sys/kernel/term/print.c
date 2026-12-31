@@ -6,8 +6,10 @@ void print(const char* text)
     const char* cursor = text;
     uint32_t cp = 0;
 
+    terminal_output_begin();
     while (utf8_next(&cursor, &cp))
         putchar_os(cp);
+    terminal_output_end();
 }
 
 void set_color(unsigned char color)

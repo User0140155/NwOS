@@ -1,4 +1,5 @@
 #include "nwos_internal.h"
+#include "../desk/desk.h"
 
 void terminal_draw_blank_row(int screen_row)
 {
@@ -86,6 +87,7 @@ void graphics_begin(void)
 
     fb_graphics_mode = 1;
 
+    if (desk_in_task()) desk_task_graphics_begin();
     fb_backbuffer_begin();
     fb_clear(0x000000);
     line_start = 0;
@@ -102,6 +104,13 @@ void graphics_end(void)
         return;
 
     fb_graphics_mode = 0;
+
+    if (desk_in_task())
+    {
+        /* the graphics window closes; the terminal keeps what it showed */
+        desk_task_graphics_end();
+        return;
+    }
 
     fb_backbuffer_end();
     fb_clear(0x000000);
