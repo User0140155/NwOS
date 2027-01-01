@@ -27,3 +27,4 @@ Added:
 - NwOS-Music Sound update
 - New Line with: shift + enter
 - Select, Copy, Paste (ctrl + c, ctrl + v)
+- Talons-music Update
