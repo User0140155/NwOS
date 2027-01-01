@@ -288,12 +288,18 @@
     1A link = nw::shi(171, 0);
     str adapter = nw::shs(114, 0);
     str driver = nw::shs(113, 0);
+    1A wifi = nw::shi(174, 0);
+    1A wifiInit = nw::shi(175, 0);
     raised(870, 452, 408, 240);
     hgrad(873, 455, 402, 20, 0x00000080, 0x001084D0);
     bold(882, 461, 0x00FFFFFF, "Network");
     if (link == 1) {
         bold(888, 492, 0x00008000, "Ethernet link active");
         nw::text(888, 518, 0x00000000, "A wired carrier is detected; check IP access in net.");
+    } else if (wifi == 1) {
+        bold(888, 492, 0x00A04000, "Wi-Fi adapter detected");
+        if (wifiInit == 1) nw::text(888, 518, 0x00000000, "PCI/MMIO initialized; Wi-Fi firmware and 802.11 are missing.");
+        else nw::text(888, 518, 0x00000000, "Wi-Fi device found, but hardware initialization failed.");
     } else if (ready == 1) {
         bold(888, 492, 0x00A04000, "Adapter detected, no link");
         nw::text(888, 518, 0x00000000, "Connect an Ethernet cable or check the adapter.");
@@ -305,7 +311,7 @@
     nw::text(952, 550, 0x00000000, adapter);
     nw::text(888, 575, 0x00000000, "Driver:");
     nw::text(952, 575, 0x00000000, driver);
-    nw::text(888, 606, 0x00404040, "Wi-Fi scan/join and DHCP are not implemented yet.");
+    nw::text(888, 606, 0x00404040, "Wi-Fi scan/join, WPA2 and DHCP are not implemented yet.");
     button(886, 650, 112, 26, 0);
     nw::text(910, 659, 0x00000000, "Refresh");
     button(1008, 650, 126, 26, 0);
@@ -1114,6 +1120,9 @@
     1A cpu = nw::cpu_load();
     1A gpu = nw::gpu_load();
     1A up = nw::uptime_sec();
+    str cpuName = nw::cpu_name();
+    str gpuName = nw::gpu_name();
+    str ddrName = nw::ddr_type();
     1A cw = (w - 78) / 2;
     1A rx = x + 52 + cw;
     1A lx = x + 26;
@@ -1122,19 +1131,22 @@
     nw::number(lx + cw - 70, y + 110, 0x00000000, cpu);
     nw::text(lx + cw - 40, y + 110, 0x00000000, "%");
     meter(lx + 18, y + 140, cw - 36, cpu, theme);
+    nw::text(lx + 18, y + 208, 0x00000000, cpuName);
     monitor_panel(rx, y + 92, cw, 142);
     nw::text(rx + 18, y + 110, 0x00000000, "GPU");
-    nw::number(rx + cw - 70, y + 110, 0x00000000, gpu);
-    nw::text(rx + cw - 40, y + 110, 0x00000000, "%");
-    meter(rx + 18, y + 140, cw - 36, gpu, theme);
+    if (gpu < 0) nw::text(rx + cw - 70, y + 110, 0x00000000, "N/A");
+    else { nw::number(rx + cw - 70, y + 110, 0x00000000, gpu); nw::text(rx + cw - 40, y + 110, 0x00000000, "%"); meter(rx + 18, y + 140, cw - 36, gpu, theme); }
+    nw::text(rx + 18, y + 208, 0x00000000, gpuName);
     monitor_panel(lx, y + 254, cw, 168);
     bold(lx + 18, y + 272, 0x00000000, "Memory");
-    nw::text(lx + 18, y + 302, 0x00000000, "RAM");
+    nw::text(lx + 18, y + 302, 0x00000000, "Capacity");
     nw::number(lx + cw - 100, y + 302, 0x00000000, nw::ram_mb());
     nw::text(lx + cw - 46, y + 302, 0x00000000, "MB");
-    nw::text(lx + 18, y + 332, 0x00000000, "Disk used");
-    nw::number(lx + cw - 100, y + 332, 0x00000000, nw::disk_used_kb());
-    nw::text(lx + cw - 46, y + 332, 0x00000000, "KB");
+    nw::text(lx + 18, y + 332, 0x00000000, "Memory type");
+    nw::text(lx + 18, y + 356, 0x00000000, ddrName);
+    nw::text(lx + 18, y + 386, 0x00000000, "Disk used");
+    nw::number(lx + cw - 100, y + 386, 0x00000000, nw::disk_used_kb());
+    nw::text(lx + cw - 46, y + 386, 0x00000000, "KB");
     monitor_panel(rx, y + 254, cw, 168);
     bold(rx + 18, y + 272, 0x00000000, "System");
     nw::text(rx + 18, y + 302, 0x00000000, "Uptime");
@@ -1142,6 +1154,7 @@
     nw::text(rx + cw - 46, y + 302, 0x00000000, "min");
     nw::number(rx + cw - 100, y + 326, 0x00000000, up - (up / 60) * 60);
     nw::text(rx + cw - 68, y + 326, 0x00000000, "sec");
+    nw::text(rx + 18, y + 356, 0x00000000, "GPU load telemetry: unavailable");
 }
 
 // two pages: the process list (drawn by the kernel) and the meters

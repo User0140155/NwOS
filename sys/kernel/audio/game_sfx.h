@@ -16,7 +16,14 @@
 #define SFX_NOTE_COUNT   10
 
 int  game_sfx_play(int id);      /* 1 if the sound card took it */
-void game_sfx_service(void);     /* call often: ends a finished sound */
+void game_sfx_service(void);     /* call often: ends a finished sound and runs the song */
 void game_sfx_stop(void);
+
+/* TempleOS PC-speaker sound: ona 60 = A440, 0 = rest.
+   game_sfx_ona() sustains a tone until another tone or game_sfx_ona(0).
+   game_sfx_phrase() queues a TempleOS Play() notation string; empty stops the song. */
+int  game_sfx_ona(int ona);
+int  game_sfx_phrase(const char* notation);
+void game_sfx_mute(int mute);
 
 #endif

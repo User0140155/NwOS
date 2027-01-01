@@ -1,6 +1,7 @@
 #include "disk.h"
 #include "ahci.h"
 #include "../include/kernelpanic.h"
+#include "../sys/kernel/desk/desk.h"
 
 #define ATA_TIMEOUT 100000
 
@@ -182,7 +183,11 @@ int ata_read_sector_d(int idx, unsigned int lba, unsigned char* buf) {
     ata_drive_t* d = &drives[idx];
 
     if (d->type == DISK_TYPE_AHCI)
-        return ahci_read_sector(d->ahci_port, lba, buf);
+    {
+        int result = ahci_read_sector(d->ahci_port, lba, buf);
+        if (result == 0) desk_track_disk_io(512);
+        return result;
+    }
 
     unsigned short base = base_port(d->channel);
 
@@ -204,6 +209,7 @@ int ata_read_sector_d(int idx, unsigned int lba, unsigned char* buf) {
 
     unsigned short* b16 = (unsigned short*)buf;
     for (int i = 0; i < 256; i++) b16[i] = inw(base + ATA_REG_DATA);
+    desk_track_disk_io(512);
     return 0;
 }
 
@@ -212,7 +218,11 @@ int ata_write_sector_d(int idx, unsigned int lba, const unsigned char* buf) {
     ata_drive_t* d = &drives[idx];
 
     if (d->type == DISK_TYPE_AHCI)
-        return ahci_write_sector(d->ahci_port, lba, buf);
+    {
+        int result = ahci_write_sector(d->ahci_port, lba, buf);
+        if (result == 0) desk_track_disk_io(512);
+        return result;
+    }
 
     unsigned short base = base_port(d->channel);
 
@@ -237,6 +247,7 @@ int ata_write_sector_d(int idx, unsigned int lba, const unsigned char* buf) {
 
     outb(base + ATA_REG_COMMAND, ATA_CMD_FLUSH);
     if (ata_wait(d->channel, ATA_SR_BSY, 0) != 0) return -1;
+    desk_track_disk_io(512);
     return 0;
 }
 

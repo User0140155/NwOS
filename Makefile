@@ -127,6 +127,7 @@ SOURCES_REL := \
     sys/kernel/hw/reboot.c \
     sys/kernel/input/history_load.c \
     sys/kernel/input/read_line.c \
+    sys/kernel/input/clipboard.c \
     sys/kernel/installer/collect_setup.c \
     sys/kernel/installer/read_secret_field.c \
     sys/kernel/installer/read_setup_field.c \

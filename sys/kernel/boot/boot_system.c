@@ -82,8 +82,8 @@ static void boot_splash(void)
         sleep(15);
     }
 
-    fb_draw_text((width - boot_text_width("Copyright (c) User0140155 2026")) / 2,
-                 height - 40, "Copyright (c) User0140155 2026", 0x006F8794);
+    fb_draw_text((width - boot_text_width("copyright (c) 2026-2027 User0140155")) / 2,
+                 height - 40, "copyright (c) 2026-2027 User0140155", 0x006F8794);
 }
 
 static int boot_path_exists_dir(const char* path)
@@ -125,7 +125,7 @@ void boot_system(void)
     print(" " OS_PRODUCT " v" OS_VERSION_STR "\n");
     print("================================\n\n");
     set_color(TERM_COLOR_LIGHT_GREEN);
-    print("copyright (c) User0140155 2026\n\n");
+    print("copyright (c) 2026-2027 User0140155\n\n");
     set_color(TERM_COLOR_LIGHT_GRAY);
     print("Github: https://github.com/User0140155/NwOS"); print("\n");
     print(ui_str(UI_SHUTDOWN_HINT));

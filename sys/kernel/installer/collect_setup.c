@@ -28,7 +28,7 @@ static int installer_choose_language(void)
 
         gui_draw_text(x + 24, y + 150, selected, COLOR_GREEN);
         gui_draw_text(x + 202, y + 580,
-                      "copyright (c) User0140155 2026", COLOR_WHITE);
+                      "copyright (c) 2026-2027 User0140155", COLOR_WHITE);
         gui_draw_text(x + 276, y + 595, "NwOS", COLOR_WHITE);
         gui_draw_text(x + 24, y + h - 42, ui_str(UI_LANG_KEY), COLOR_DARK_GRAY);
 
@@ -83,7 +83,7 @@ int installer_collect_setup(void)
             goto cancel_setup;
 
         gui_draw_text(x + 202, y + 580,
-                      "copyright (c) User0140155 2026", COLOR_WHITE);
+                      "copyright (c) 2026-2027 User0140155", COLOR_WHITE);
         gui_draw_text(x + 276, y + 595, "NwOS", COLOR_WHITE);
 
         if (input[0] == '\0')
@@ -102,7 +102,7 @@ int installer_collect_setup(void)
     while (1)
     {
         gui_draw_text(x + 202, y + 580,
-                      "copyright (c) User0140155 2026", COLOR_WHITE);
+                      "copyright (c) 2026-2027 User0140155", COLOR_WHITE);
         gui_draw_text(x + 276, y + 595, "NwOS", COLOR_WHITE);
         if (!installer_read_setup_field(
                 ui_str(UI_SETUP_USER_TITLE),
@@ -126,7 +126,7 @@ int installer_collect_setup(void)
     while (1)
     {
         gui_draw_text(x + 202, y + 580,
-                      "copyright (c) User0140155 2026", COLOR_WHITE);
+                      "copyright (c) 2026-2027 User0140155", COLOR_WHITE);
         gui_draw_text(x + 276, y + 595, "NwOS", COLOR_WHITE);
         if (!installer_read_secret_field(
                 ui_str(UI_SETUP_PASS_TITLE),
@@ -201,7 +201,7 @@ int installer_collect_setup(void)
 
         gui_draw_window(x, y, w, h, ui_str(UI_SETUP_COMPLETE_TITLE));
         gui_draw_text(x + 202, y + 580,
-                      "copyright (c) User0140155 2026", COLOR_WHITE);
+                      "copyright (c) 2026-2027 User0140155", COLOR_WHITE);
         gui_draw_text(x + 276, y + 595, "NwOS", COLOR_WHITE);
         gui_draw_text(x + 24, y + 65, ui_str(UI_SETUP_LABEL_HOST), COLOR_DARK_GRAY);
         gui_draw_text(x + 160, y + 65, cfg_hostname, COLOR_BLACK);

@@ -30,7 +30,7 @@
 
 1A main() {
     nw::out!COLOR << "Nw Shell" << nw::endl!COLOR:GREEN;
-    nw::out << "copyright (c) User014015 2026" << nw::endl;
+    nw::out << "copyright (c) 2026-2027 User0140155" << nw::endl;
     nw::out << "'help' for help" << nw::endl;
 
     call shell();

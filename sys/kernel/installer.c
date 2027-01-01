@@ -1114,7 +1114,7 @@ static int installer_choose_free_region(const installer_mbr_layout_t* layout,
         fb_clear(COLOR_BLUE);
         gui_draw_window(x, y, w, h, ui_str(UI_FREE_REGION_TITLE));
         gui_draw_text(x + 202, y + 580,
-                    "copyright (c) User0140155 2026", COLOR_WHITE);
+                    "copyright (c) 2026-2027 User0140155", COLOR_WHITE);
         gui_draw_text(x + 276, y + 595,
                     "NwOS", COLOR_WHITE);
         gui_draw_text(x + 20, y + 48,
@@ -1200,7 +1200,7 @@ static int installer_read_typed_word(const char* title,
         gui_draw_window(x, y, w, h, title);
         gui_draw_text(x + 24, y + 72, explanation, COLOR_BLACK);
         gui_draw_text(x + 202, y + 580,
-                    "copyright (c) User0140155 2026", COLOR_WHITE);
+                    "copyright (c) 2026-2027 User0140155", COLOR_WHITE);
         gui_draw_text(x + 276, y + 595,
                     "NwOS", COLOR_WHITE);
         gui_draw_text(x + 24, y + 140, required_word, COLOR_RED);
@@ -1249,7 +1249,7 @@ static int installer_read_typed_confirmation(char* output, int capacity)
         fb_clear(COLOR_BLUE);
         gui_draw_window(x, y, w, h, ui_str(UI_FINAL_CONFIRM_TITLE));
         gui_draw_text(x + 202, y + 580,
-                    "copyright (c) User0140155 2026", COLOR_WHITE);
+                    "copyright (c) 2026-2027 User0140155", COLOR_WHITE);
         gui_draw_text(x + 276, y + 595,
                     "NwOS", COLOR_WHITE);
         gui_draw_text(x + 24, y + 70,
@@ -1314,7 +1314,7 @@ void installer_draw_preflight_warning(void)
     gui_draw_text(x + 24, y + 265, ui_str(UI_PREFLIGHT_L6), COLOR_DARK_GRAY);
     gui_draw_text(x + 24, y + 285, ui_str(UI_PREFLIGHT_L7), COLOR_DARK_GRAY);
     gui_draw_text(x + 202, y + 580,
-                  "copyright (c) User0140155 2026", COLOR_WHITE);
+                  "copyright (c) 2026-2027 User0140155", COLOR_WHITE);
     gui_draw_text(x + 276, y + 595,
                   "NwOS", COLOR_WHITE);
     gui_draw_text(x + 24, y + h - 42, ui_str(UI_PREFLIGHT_KEY), COLOR_DARK_GRAY);
@@ -1562,7 +1562,7 @@ void installer(void)
         gui_draw_text(x + 20, y + 100,
                       "-drive file=disk.img,format=raw,if=ide,index=0", COLOR_DARK_GRAY);
         gui_draw_text(x + 202, y + 580,
-                    "copyright (c) User0140155 2026", COLOR_WHITE);
+                    "copyright (c) 2026-2027 User0140155", COLOR_WHITE);
         gui_draw_text(x + 276, y + 595,
                     "NwOS", COLOR_WHITE);
         sleep(3000);
@@ -1581,7 +1581,7 @@ void installer(void)
         gui_draw_text(x + 20, y + 40,
                       ui_str(UI_DETECTED_DISKS), COLOR_BLACK);
         gui_draw_text(x + 202, y + 580,
-                    "copyright (c) User0140155 2026", COLOR_WHITE);
+                    "copyright (c) 2026-2027 User0140155", COLOR_WHITE);
         gui_draw_text(x + 276, y + 595,
                     "NwOS", COLOR_WHITE);
         for (int i = 0; i < n; ++i)
@@ -1634,7 +1634,7 @@ void installer(void)
             gui_draw_text(x + 24, y + 55,
                           ui_str(UI_I_EXISTING_FS), COLOR_BLACK);
             gui_draw_text(x + 202, y + 580,
-                          "copyright (c) User0140155 2026", COLOR_WHITE);
+                          "copyright (c) 2026-2027 User0140155", COLOR_WHITE);
             gui_draw_text(x + 276, y + 595, "NwOS", COLOR_WHITE);
             gui_draw_text(x + 36, y + 125,
                           action == 0 ? ui_str(UI_I_UPDATE_SEL) :
@@ -1810,7 +1810,7 @@ void installer(void)
             gui_draw_text(x + 24, y + 55,
                           ui_str(UI_I_USAGE_Q), COLOR_BLACK);
             gui_draw_text(x + 202, y + 580,
-                          "copyright (c) User0140155 2026", COLOR_WHITE);
+                          "copyright (c) 2026-2027 User0140155", COLOR_WHITE);
             gui_draw_text(x + 276, y + 595, "NwOS", COLOR_WHITE);
             gui_draw_text(x + 36, y + 125,
                           choice == 0 ? ui_str(UI_I_FREEPART_SEL) :
@@ -1881,7 +1881,7 @@ void installer(void)
             gui_draw_window(x, y, w, h, ui_str(UI_I_CANNOT_INSTALL));
             gui_draw_text(x + 24, y + 90, message, COLOR_RED);
             gui_draw_text(x + 202, y + 580,
-                          "copyright (c) User0140155 2026", COLOR_WHITE);
+                          "copyright (c) 2026-2027 User0140155", COLOR_WHITE);
             gui_draw_text(x + 276, y + 595, "NwOS", COLOR_WHITE);
             gui_draw_text(x + 24, y + 145,
                           ui_str(UI_I_CREATE_FREE),
@@ -1913,7 +1913,7 @@ void installer(void)
             gui_draw_text(x + 20, y + 55,
                           ui_str(UI_I_REGION_CHOOSE), COLOR_BLACK);
             gui_draw_text(x + 202, y + 580,
-                          "copyright (c) User0140155 2026", COLOR_WHITE);
+                          "copyright (c) 2026-2027 User0140155", COLOR_WHITE);
             gui_draw_text(x + 276, y + 595, "NwOS", COLOR_WHITE);
             gui_draw_text(x + 36, y + 125,
                           install_method == 0 ? ui_str(UI_I_AUTO_SEL) :
@@ -1980,7 +1980,7 @@ void installer(void)
     gui_draw_window(x, y, w, h, ui_str(UI_STEP_REVIEW));
     gui_draw_text(x + 24, y + 55, ui_str(UI_REVIEW_TARGET), COLOR_DARK_GRAY);
     gui_draw_text(x + 202, y + 580,
-                  "copyright (c) User0140155 2026", COLOR_WHITE);
+                  "copyright (c) 2026-2027 User0140155", COLOR_WHITE);
     gui_draw_text(x + 276, y + 595,
                   "NwOS", COLOR_WHITE);
     gui_draw_text(x + 170, y + 55, target->model, COLOR_BLACK);
@@ -2080,7 +2080,7 @@ void installer(void)
     gui_draw_window(x, y, w, h, ui_str(UI_INSTALLING));
     gui_draw_text(x + 20, y + 50, ui_str(UI_WRITE_EFI), COLOR_BLACK);
     gui_draw_text(x + 202, y + 580,
-                  "copyright (c) User0140155 2026", COLOR_WHITE);
+                  "copyright (c) 2026-2027 User0140155", COLOR_WHITE);
     gui_draw_text(x + 276, y + 595,
                   "NwOS", COLOR_WHITE);
     gui_draw_text(x + 20, y + 80,
@@ -2195,7 +2195,7 @@ void installer(void)
     fb_clear(COLOR_BLUE);
     gui_draw_window(x, y, w, h, update_existing ? ui_str(UI_UPDATE_COMPLETE) : ui_str(UI_INSTALL_COMPLETE));
     gui_draw_text(x + 202, y + 580,
-                  "copyright (c) User0140155 2026", COLOR_WHITE);
+                  "copyright (c) 2026-2027 User0140155", COLOR_WHITE);
     gui_draw_text(x + 276, y + 595,
                   "NwOS", COLOR_WHITE);
     gui_draw_text(x + 20, y + 50,

@@ -71,7 +71,16 @@ void render_view(void)
             terminal_draw_blank_row(row);
     }
 
-    if (view_offset == 0 && shown > 0)
+    if (term_input_line >= 0)
+    {
+        int cy = term_input_line - first;
+
+        if (cy >= 0 && cy < shown)
+            terminal_cursor_at(term_input_col, cy);
+        else
+            terminal_cursor_hide();
+    }
+    else if (view_offset == 0 && shown > 0)
     {
         int cy = shown - 1;
         if (cy >= 0 && cy < HEIGHT && cursor_col < WIDTH)

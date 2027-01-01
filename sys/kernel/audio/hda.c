@@ -964,7 +964,13 @@ int hda_play_wav(const uint8_t* wav, uint32_t size)
         return 0;
 
     data_bytes = frames * 4u;
-    total = (data_bytes + HDA_TAIL_FRAMES * 4u + 255u) & ~255u;
+    /* Short sound effects / notes only need a small silence tail: always
+       adding 4 seconds would require a ~800 KB contiguous DMA buffer per
+       note and fail to allocate once physical memory is fragmented. */
+    uint32_t tail_bytes = HDA_TAIL_FRAMES * 4u;
+    if (data_bytes < tail_bytes)
+        tail_bytes = data_bytes / 2u + 8192u;
+    total = (data_bytes + tail_bytes + 255u) & ~255u;
 
 #ifdef HDA_HOST_TEST
     extern void* hda_test_alloc(unsigned size, uint64_t* phys);

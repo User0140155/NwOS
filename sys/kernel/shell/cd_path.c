@@ -8,7 +8,7 @@ void print_shell_p(void)
 
 void shell(void)
 {
-    char command[128];
+    static char command[65536];
 
     if ((base_color & 0x0F) == TERM_COLOR_BLACK)
         base_color = TERM_COLOR_LIGHT_GRAY;
@@ -25,7 +25,9 @@ void shell(void)
         set_color(base_color);
 
         console_passage_hotkey_enabled = 1;
-        read_line(command, 128);
+        console_multiline_enabled = 1;
+        read_line(command, (int)sizeof(command));
+        console_multiline_enabled = 0;
         console_passage_hotkey_enabled = 0;
 
         shell_execute(command);

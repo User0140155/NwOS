@@ -10,6 +10,12 @@ unsigned int strlen(const char* s);
 #include "../desk/desk.h"
 int keyboard_take_ctrl_c(void);
 
+static int nwengine_take_ctrl_c(void)
+{
+    if (desk_in_task() && desk_task_ctrl_c()) return 1;
+    return keyboard_take_ctrl_c();
+}
+
 void fb_blit_scaled(const uint32_t* src, int w, int h);
 void graphics_begin(void);
 void graphics_end(void);
@@ -1157,14 +1163,14 @@ static void editor(const char* start, int screen_w, int screen_h)
     for (;;) {
         int key = keyboard_pollkey();
         /* the graphics window was closed */
-        if (desk_in_task() && (keyboard_take_ctrl_c() || key == 3)) return;
+        if (desk_in_task() && (nwengine_take_ctrl_c() || key == 3)) return;
         int mx = mouse_x() * SW / screen_w, my = mouse_y() * SH / screen_h;
         int mb = mouse_buttons(), pressed = mb & ~old_buttons;
         int vx = mx - VX, vy = my - VY;
         int in_view = vx >= 0 && vy >= 0 && vx < VW && vy < VH;
         int shift = keyboard_get_modifiers() & (KEY_MOD_LSHIFT | KEY_MOD_RSHIFT);
 
-        if (keyboard_take_ctrl_c()) break;
+        if (nwengine_take_ctrl_c()) break;
         if (key == 'x' || key == 'X') { axis = axis == 1 ? 0 : 1; say(axis ? "Drag locked to X" : "Drag free", 0); redraw_needed = 1; }
         else if (key == 'y' || key == 'Y') { axis = axis == 2 ? 0 : 2; say(axis ? "Drag locked to Y" : "Drag free", 0); redraw_needed = 1; }
         else if (key == 'z' || key == 'Z') { axis = axis == 3 ? 0 : 3; say(axis ? "Drag locked to Z" : "Drag free", 0); redraw_needed = 1; }

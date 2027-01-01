@@ -139,6 +139,7 @@ U0 Update()
     z = PZ / 16;
     if (z < GroundAt(x, y) + 15)
     {
+        SndCrash();
         Crash = 1;
         Running = 0;
         return;

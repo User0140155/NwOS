@@ -691,6 +691,8 @@ static int hc_emit_extra_builtin(HCCompiler* c, const char* name, int argc)
             {"DirName",1,G3D_DIR_SHORT},    {"DirIndex",0,G3D_DIR_INDEX},
             {"ImageView",9,G3D_IMG_VIEW},   {"OpenWith",2,G3D_OPEN_WITH},
             {"MouseWheel",0,G3D_WHEEL},
+            {"Play",1,G3D_PLAY},            {"SndOna",1,G3D_SND_ONA},
+            {"SongMute",1,G3D_SONG_MUTE},
         };
         for (unsigned i=0;i<sizeof(g3d)/sizeof(g3d[0]);i++) {
             if (strcmp(name,g3d[i].name)!=0) continue;

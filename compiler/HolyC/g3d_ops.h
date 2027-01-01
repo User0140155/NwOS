@@ -44,5 +44,8 @@
 #define G3D_IMG_VIEW     37
 #define G3D_OPEN_WITH    38
 #define G3D_WHEEL        39
+#define G3D_PLAY         40
+#define G3D_SND_ONA      41
+#define G3D_SONG_MUTE    42
 
 #endif

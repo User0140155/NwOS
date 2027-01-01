@@ -14,7 +14,7 @@ start:
 
     mov rax, 1
     lea rsi, [rel buffer]
-    mov rdx, 128
+    mov rdx, 65536
     int 0x80
 
     test rax, rax
@@ -31,4 +31,4 @@ start:
     jmp .loop
 
 
-buffer: times 128 db 0
+buffer: times 65536 db 0

@@ -37,6 +37,9 @@ int nwf_tz_get(void);
 void nwf_tz_set(int hours);
 int nwf_cpu_load(void);
 int nwf_gpu_load(void);
+void nwf_cpu_name(char* out);
+void nwf_gpu_name(char* out, unsigned int cap);
+void nwf_ddr_name(char* out, unsigned int cap);
 int nwf_fs_create(const char* name);
 int nwf_fs_mkdir(const char* name);
 int nwf_fs_delete(const char* name);
@@ -71,6 +74,13 @@ int nwo_run_in_window(const char* filename, int x, int y, int w, int h);
 int nwo_default_window(const char* filename, const char* title);
 int nwo_program_is_gui(const char* filename);
 int keyboard_take_ctrl_c(void);
+
+/* A desktop taskkill request is task-local; merge it with the physical Ctrl+C queue. */
+static int vm_take_ctrl_c(void)
+{
+    if (desk_in_task() && desk_task_ctrl_c()) return 1;
+    return keyboard_take_ctrl_c();
+}
 const char* gui_term_shs(int op, int a);
 void fb_draw_gradient(int x, int y, int w, int h, unsigned int top, unsigned int bottom);
 void fb_draw_rgrad(int x, int y, int w, int h, int r, unsigned int top, unsigned int bottom);
@@ -170,6 +180,9 @@ static uint8_t vm_save_out[VM_SAVE_W * VM_SAVE_H * 3u + 65536u];
 #define OP_TZ_SET      0xAF
 #define OP_CPU_LOAD    0xB0
 #define OP_GPU_LOAD    0xB1
+#define OP_CPU_NAME    0xBF
+#define OP_GPU_NAME    0xEF
+#define OP_DDR_TYPE    0xF1
 #define OP_CURSOR      0xB2
 #define OP_GRADIENT    0xC0
 #define OP_RGRAD       0xC1
@@ -2414,6 +2427,22 @@ static int vm_app_op(NwoVM* vm_state, unsigned char sub)
         case G3D_WHEEL:
             result = mouse_take_wheel();
             break;
+        case G3D_PLAY:
+        {
+            char notation[512];
+            if (!vm_pop_string(vm_state, notation, sizeof(notation))) return 0;
+            result = game_sfx_phrase(notation);
+            break;
+        }
+        case G3D_SND_ONA:
+            if (!vm_pop(vm_state, &v)) return 0;
+            result = game_sfx_ona(vm_to_int(&v));
+            break;
+        case G3D_SONG_MUTE:
+            if (!vm_pop(vm_state, &v)) return 0;
+            game_sfx_mute(vm_to_int(&v));
+            result = 0;
+            break;
         default:
             print("[NWO VM] Unknown application operation.\n");
             return 0;
@@ -2491,7 +2520,7 @@ int nwo_execute(
         if (vm_gui_root_active && vm.call_sp == 0 && vm.ip >= program->code_size)
         {
             int k = keyboard_pollkey();
-            if (vm_cancel_enabled && (vm_cancel_requested || keyboard_take_ctrl_c()))
+            if (vm_cancel_enabled && (vm_cancel_requested || vm_take_ctrl_c()))
             { vm_cancel_requested = 1; vm.result = -2; vm.running = 0; break; }
             if (k == 271 && (keyboard_get_modifiers() & (KEY_MOD_LALT|KEY_MOD_RALT)))
             { vm.running = 0; vm.result = 0; break; }
@@ -2551,7 +2580,7 @@ int nwo_execute(
         }
 
         if (vm_cancel_enabled &&
-            (vm_cancel_requested || keyboard_take_ctrl_c()))
+            (vm_cancel_requested || vm_take_ctrl_c()))
         {
             vm_cancel_requested = 1;
             vm.result = -2;
@@ -3190,6 +3219,33 @@ int nwo_execute(
             case OP_GPU_LOAD:
             {
                 VmValue v; v.type = VM_INT; v.as.integer = nwf_gpu_load();
+                if (!vm_push(&vm, v)) return -1;
+                break;
+            }
+            case OP_CPU_NAME:
+            {
+                static char name[64];
+                VmValue v; nwf_cpu_name(name); v.type = VM_STRING;
+                v.as.string = name; v.string_length = 0;
+                while (name[v.string_length]) v.string_length++;
+                if (!vm_push(&vm, v)) return -1;
+                break;
+            }
+            case OP_GPU_NAME:
+            {
+                static char name[96];
+                VmValue v; nwf_gpu_name(name, sizeof(name)); v.type = VM_STRING;
+                v.as.string = name; v.string_length = 0;
+                while (name[v.string_length]) v.string_length++;
+                if (!vm_push(&vm, v)) return -1;
+                break;
+            }
+            case OP_DDR_TYPE:
+            {
+                static char name[40];
+                VmValue v; nwf_ddr_name(name, sizeof(name)); v.type = VM_STRING;
+                v.as.string = name; v.string_length = 0;
+                while (name[v.string_length]) v.string_length++;
                 if (!vm_push(&vm, v)) return -1;
                 break;
             }
@@ -4793,7 +4849,7 @@ int nwo_execute(
                         while (vm.running && !hc_close_requested)
                         {
                             int key = keyboard_pollkey();
-                            if (vm_cancel_requested || key == 3 || keyboard_take_ctrl_c())
+                            if (vm_cancel_requested || key == 3 || vm_take_ctrl_c())
                             {
                                 vm_cancel_requested = 1;
                                 vm.running = 0;
@@ -5223,7 +5279,7 @@ int nwo_execute(
                     fb_present();
                 while (vm.running) {
                     keyboard_poll_hw();   /* without this Ctrl+C is never decoded */
-                    if (vm_cancel_requested || keyboard_take_ctrl_c()) {
+                    if (vm_cancel_requested || vm_take_ctrl_c()) {
                         vm_cancel_requested = 1;
                         vm.running = 0;
                         vm.result = -2;

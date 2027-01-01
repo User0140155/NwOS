@@ -595,6 +595,9 @@ typedef enum
     OP_ORB       = 0xC3,
     OP_ELLIPSE   = 0xC4,
     OP_BUBBLE    = 0xC5,
+    OP_CPU_NAME  = 0xBF,
+    OP_GPU_NAME  = 0xEF,
+    OP_DDR_TYPE  = 0xF1,
     OP_SHI       = 0xC6,
     OP_SHS       = 0xC7,
     OP_FS_RENAME = 0xC8,
@@ -2033,6 +2036,9 @@ static int cg_call(Codegen* cg, ASTNode* node)
     { if (node->child) cg_expression(cg, node->child); cg_emit_byte(cg, OP_TZ_SET); return 0; }
     if (strcmp(node->text, "nw::cpu_load") == 0) { cg_emit_byte(cg, OP_CPU_LOAD); return 1; }
     if (strcmp(node->text, "nw::gpu_load") == 0) { cg_emit_byte(cg, OP_GPU_LOAD); return 1; }
+    if (strcmp(node->text, "nw::cpu_name") == 0) { cg_emit_byte(cg, OP_CPU_NAME); return 1; }
+    if (strcmp(node->text, "nw::gpu_name") == 0) { cg_emit_byte(cg, OP_GPU_NAME); return 1; }
+    if (strcmp(node->text, "nw::ddr_type") == 0) { cg_emit_byte(cg, OP_DDR_TYPE); return 1; }
     if (strcmp(node->text, "nw::cursor") == 0)
     {
         ASTNode* arg = node->child;

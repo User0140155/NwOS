@@ -538,6 +538,9 @@ static ASTNode* parse_primary(Parser* parser)
                 strcmp(name, "tz_set") == 0 ||
                 strcmp(name, "cpu_load") == 0 ||
                 strcmp(name, "gpu_load") == 0 ||
+                strcmp(name, "cpu_name") == 0 ||
+                strcmp(name, "gpu_name") == 0 ||
+                strcmp(name, "ddr_type") == 0 ||
                 strcmp(name, "cursor") == 0 ||
             strcmp(name, "gradient") == 0 ||
             strcmp(name, "rgrad") == 0 ||
@@ -1874,6 +1877,9 @@ static ASTNode* parse_nw_statement(Parser* parser)
             strcmp(name, "tz_set") == 0 ||
             strcmp(name, "cpu_load") == 0 ||
             strcmp(name, "gpu_load") == 0 ||
+                strcmp(name, "cpu_name") == 0 ||
+                strcmp(name, "gpu_name") == 0 ||
+                strcmp(name, "ddr_type") == 0 ||
             strcmp(name, "cursor") == 0 ||
             strcmp(name, "gradient") == 0 ||
             strcmp(name, "rgrad") == 0 ||

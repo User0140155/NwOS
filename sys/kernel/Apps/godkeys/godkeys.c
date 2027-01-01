@@ -5,12 +5,16 @@
 #include "godkeys.h"
 
 #define SONG_RATE    22050u
-#define SONG_TONE_MS 450u
-#define SONG_SAMPLES (SONG_RATE * SONG_TONE_MS / 1000u)
+#define NOTE_MAX_MS  400u
+#define NOTE_SAMPLES (SONG_RATE * NOTE_MAX_MS / 1000u)
+#define TICKS_BEAT   12        /* a quarter note; divides by 2, 3 and 4 */
+#define MEASURE_MAX  (8 * 4)   /* 8 beats of sixteenths */
+/* TempleOS tempo: 2.5 quarters a second, so a tick is 100/3 ms */
+#define TICKS_MS(t)  ((uint32_t)(t) * 100u / 3u)
 
 unsigned long long timer_ms(void);
 
-static uint8_t song_wav[44u + SONG_SAMPLES * 2u];
+static uint8_t song_wav[44u + NOTE_SAMPLES * 2u];
 static uint32_t god_state = 0x2545F491u;
 
 /* The moment of the key press is the source of randomness. */
@@ -73,13 +77,16 @@ static void put_le(uint8_t* at, uint32_t value, int bytes)
         at[i] = (uint8_t)(value >> (8 * i));
 }
 
-/* a soft triangle wave that fades out, as a mono 16-bit WAV */
-static void song_make_tone(uint32_t freq)
+/* A square wave, which is what the TempleOS PC speaker plays. */
+static uint32_t song_make_tone(uint32_t freq_x16, uint32_t ms)
 {
-    uint32_t data = SONG_SAMPLES * 2u;
-    uint32_t phase = 0, step = (uint32_t)(((uint64_t)freq << 32) / SONG_RATE);
-    uint32_t i;
+    uint32_t samples = SONG_RATE * ms / 1000u;
+    uint32_t data, phase = 0, step, i;
     const char* tags = "RIFF....WAVEfmt ";
+
+    if (samples > NOTE_SAMPLES) samples = NOTE_SAMPLES;
+    data = samples * 2u;
+    step = (uint32_t)(((uint64_t)freq_x16 << 28) / SONG_RATE);
 
     for (i = 0; i < 16u; i++) song_wav[i] = (uint8_t)tags[i];
     put_le(song_wav + 4, 36u + data, 4);
@@ -93,17 +100,14 @@ static void song_make_tone(uint32_t freq)
     song_wav[36] = 'd'; song_wav[37] = 'a'; song_wav[38] = 't'; song_wav[39] = 'a';
     put_le(song_wav + 40, data, 4);
 
-    for (i = 0; i < SONG_SAMPLES; i++)
+    for (i = 0; i < samples; i++)
     {
-        int32_t t = (int32_t)(phase >> 16);                 /* 0..65535 */
-        int32_t tri = (t < 32768 ? t : 65535 - t) - 16384;  /* -16384..16383 */
-        int32_t fade = (int32_t)(SONG_SAMPLES - i);
-        int32_t attack = i < 200u ? (int32_t)i : 200;
-        int32_t v = (int32_t)((int64_t)tri * fade / (int32_t)SONG_SAMPLES * attack / 200);
+        int32_t v = (phase & 0x80000000u) ? -5000 : 5000;
 
         put_le(song_wav + 44 + i * 2u, (uint32_t)v & 0xFFFFu, 2);
         phase += step;
     }
+    return 44u + data;
 }
 
 /* PC speaker, for machines without a supported sound card */
@@ -122,63 +126,132 @@ static void speaker_off(void)
     port_outb(0x61, (unsigned char)(port_inb(0x61) & ~3));
 }
 
-void godkeys_song(void)
+typedef struct
 {
-    int column = 0;
+    uint16_t freq_x16;   /* Hz * 16 */
+    uint8_t  ticks;
+} god_note_t;
 
-    audio_player_stop();
-    print("~ NwOS song (press any key to stop) ~\n");
+/* k/2 = 0..7: G4 A4 B4 C5 D5 E5 F5 G5 */
+static const uint16_t god_scale_x16[8] =
+{
+    6272, 7040, 7902, 8372, 9397, 10548, 11175, 12544
+};
 
-    for (;;)
+static void god_note(god_note_t* out, int* n, uint8_t ticks)
+{
+    out[*n].freq_x16 = god_scale_x16[god_random(16u) / 2u];
+    out[*n].ticks = ticks;
+    (*n)++;
+}
+
+static int god_measure(god_note_t* out)
+{
+    int n = 0, beat, i;
+
+    for (beat = 0; beat < 8; beat++)
     {
-        const char* line = nw_song_lines[god_random((uint32_t)NWOS_SONG_LINES)];
-        uint32_t freq = nw_song_notes[god_random((uint32_t)NWOS_SONG_NOTES)];
-        uint32_t beat = 500u + god_random(501u);     /* 0.5 - 1 second */
-        uint64_t start = timer_ms();
-        int speaker = 0, len = 0, stop = 0;
-
-        song_make_tone(freq);
-        if (!audio_play_wav(song_wav, (uint32_t)sizeof(song_wav)))
+        /* {q, q, e e, triplet, s s s s}: god_normal_songs */
+        switch (god_random(5u))
         {
-            speaker_on(freq);
-            speaker = 1;
-        }
-
-        while (line[len]) len++;
-        if (column && column + len + 2 > 64)
-        {
-            print("\n");
-            column = 0;
-        }
-        print(line);
-        print("  ");
-        column += len + 2;
-        terminal_flush_output();
-
-        while (timer_ms() - start < beat)
-        {
-            int key = keyboard_pollkey();
-
-            if (key != KEY_NONE || keyboard_take_ctrl_c())
+            case 2:
+                for (i = 0; i < 2; i++) god_note(out, &n, TICKS_BEAT / 2);
+                break;
+            case 3:
+                for (i = 0; i < 3; i++) god_note(out, &n, TICKS_BEAT / 3);
+                break;
+            case 4:
             {
-                stop = 1;
+                int first = n;
+
+                god_note(out, &n, TICKS_BEAT / 4);
+                god_note(out, &n, TICKS_BEAT / 4);
+                out[n++] = out[first];          /* k k2 k k2 */
+                out[n++] = out[first + 1];
                 break;
             }
-            audio_service();
-            if (speaker && timer_ms() - start >= SONG_TONE_MS)
-            {
-                speaker_off();
-                speaker = 0;
-            }
-            __asm__ volatile ("pause");
+            default:
+                god_note(out, &n, TICKS_BEAT);
+                break;
         }
+    }
+    return n;
+}
 
-        if (speaker)
-            speaker_off();
-        if (stop)
-            break;
+/* Waits until `until` (ms); 1 = a key was pressed. */
+static int song_wait(uint64_t until)
+{
+    while (timer_ms() < until)
+    {
+        if (keyboard_pollkey() != KEY_NONE || keyboard_take_ctrl_c())
+            return 1;
+        audio_service();
+        __asm__ volatile ("pause");
+    }
+    return 0;
+}
+
+void godkeys_song(void)
+{
+    god_note_t notes[2][MEASURE_MAX];
+    const char* words[2][4];
+    int count[2], part, i, w, stop = 0;
+    uint8_t old_color = text_color;
+    uint64_t start;
+    uint32_t ticks = 0;
+
+    audio_player_stop();
+    for (part = 0; part < 2; part++)
+    {
+        count[part] = god_measure(notes[part]);
+        for (w = 0; w < 4; w++)
+            words[part][w] = nw_song_lines[god_random((uint32_t)NWOS_SONG_LINES)];
+    }
+
+    set_color(TERM_COLOR_LIGHT_GREEN);
+    print("<Song>  (press any key to stop)\n");
+    terminal_flush_output();
+    (void)audio_init();                 /* do not count card setup as music */
+    start = timer_ms();
+
+    for (part = 0; part < 4 && !stop; part++)
+    {
+        int m = part / 2;               /* A A B B */
+        uint32_t measure_ticks = 0;
+
+        w = 0;
+        for (i = 0; i < count[m] && !stop; i++)
+        {
+            const god_note_t* note = &notes[m][i];
+            uint32_t on_ms = TICKS_MS(note->ticks) * 9u / 10u;
+            uint32_t freq = note->freq_x16 / 16u;
+            int speaker = 0;
+
+            if (measure_ticks >= (uint32_t)w * 2u * TICKS_BEAT && w < 4)
+            {
+                print(words[m][w]);     /* a phrase every two beats */
+                print(w == 3 ? "\n" : "  ");
+                terminal_flush_output();
+                w++;
+            }
+
+            if (!audio_play_wav(song_wav, song_make_tone(note->freq_x16, on_ms)))
+            {
+                speaker_on(freq);
+                speaker = 1;
+            }
+            stop = song_wait(start + TICKS_MS(ticks) + on_ms);
+            if (speaker)
+                speaker_off();
+
+            ticks += note->ticks;
+            measure_ticks += note->ticks;
+            if (!stop)
+                stop = song_wait(start + TICKS_MS(ticks));
+        }
     }
 
     audio_stop();
     print("\n");
+    set_color(old_color);
 }

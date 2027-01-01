@@ -50,38 +50,8 @@ int nwf_cpu_load(void)
 
 int nwf_gpu_load(void)
 {
-    static unsigned long long prev_total = 0;
-    static unsigned long long prev_gpu   = 0;
-    unsigned long long total = timer_us();
-    unsigned long long gpu   = fb_get_present_us();
-    unsigned long long dt;
-    unsigned long long dg;
-    int load;
-
-    if (prev_total == 0)
-    {
-        prev_total = total;
-        prev_gpu   = gpu;
-        return 0;
-    }
-
-    /* several callers share one sample: a very short interval says nothing */
-    if (total - prev_total < 500000ull) return load;
-
-    dt = total - prev_total;
-    dg = gpu - prev_gpu;
-    prev_total = total;
-    prev_gpu   = gpu;
-
-    if (dt == 0)
-        return 0;
-    if (dg > dt)
-        dg = dt;
-
-    load = (int)((dg * 100ULL) / dt);
-    if (load < 0) load = 0;
-    if (load > 100) load = 100;
-    return load;
+    /* No hardware GPU scheduler/counter is exposed by the current display drivers. */
+    return -1;
 }
 
 unsigned long kernel_static_memory_kb(void)

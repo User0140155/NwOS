@@ -70,6 +70,7 @@ U0 CatchFish(I64 bx, I64 by, I64 alt)
                 {
                     Caught = Caught | (1 << i);
                     FishCnt = FishCnt + 1;
+                    SndFish();
                 }
             }
         }

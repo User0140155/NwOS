@@ -89,7 +89,7 @@ static void cell_under(int col, int row, uint32_t* ch, unsigned char* color)
     if (logical >= 0 && logical < line_count) {
         uint32_t cell = line_buffer[(line_start + logical) % SCROLLBACK_LINES][col];
         *ch = cell & 0xFFFFu;
-        *color = (unsigned char)(cell >> 16);
+        *color = terminal_cell_color(logical, col, (unsigned char)(cell >> 16));
     }
 }
 
@@ -126,6 +126,12 @@ void terminal_cursor_at(int col, int screen_row)
     paint(col, screen_row, 1);
 }
 
+/* The cursor's line was scrolled out of view. */
+void terminal_cursor_hide(void)
+{
+    at_col = at_row = -1;
+}
+
 void cursor_input_begin(void)
 {
     if (input_depth++ == 0 && !gui_term_capture) {
@@ -149,7 +155,7 @@ void cursor_service(void)
     busy = 1;
 
     if (input_depth > 0 && block_cursor && !gui_term_capture && !fb_graphics_mode &&
-        view_offset == 0 && at_col >= 0 && timer_ms() - phase_ms >= 290) { // 1000
+        at_col >= 0 && timer_ms() - phase_ms >= 290) { // 1000
         phase ^= 1;
         phase_ms = timer_ms();
         paint(at_col, at_row, phase == 0);

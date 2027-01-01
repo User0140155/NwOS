@@ -53,10 +53,15 @@ typedef struct {
     const char* title;
     int graphics;
     int cpu;                            /* percent of the last second */
+    int disk;                           /* share of observed disk I/O in the sample */
     unsigned long long bytes;           /* memory the program holds */
 } desk_proc;
 int  desk_proc_info(int slot, desk_proc* out);  /* 0 = slot is free */
-void desk_kill(int slot);
+int  desk_task_name(int slot, char* out, size_t cap); /* canonical, no spaces */
+int  desk_terminate_slot(int slot, int force, int privileged);
+int  desk_terminate_name(const char* name, int force, int privileged);
+void desk_track_disk_io(unsigned int bytes);
+void desk_kill(int slot); /* immediate compositor cleanup; internal use */
 void taskmgr_windows(int mask);
 void taskmgr_draw(int x, int y, int w, int h);
 int  taskmgr_click(int mx, int my);

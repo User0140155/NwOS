@@ -18,11 +18,8 @@ U0 Frame()
     {
         DrawScene();
         DrawHUD();
-        MusicTick();
         Flush();
     }
-    else
-        MusicStop();
     Sleep(16);
 }
 
@@ -35,6 +32,7 @@ U0 main()
     Flush();
     BuildWorld();
     InitGame();
+    MusicStart();
     Title();
     if (Menu() == 0)
     {
@@ -45,7 +43,6 @@ U0 main()
     while (1)
     {
         InitGame();
-        MusicStart();
         while (Running == 1)
             Frame();
         EndScreen();

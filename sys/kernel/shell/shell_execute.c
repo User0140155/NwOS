@@ -52,7 +52,12 @@ static void trim_whitespace(char* s)
 
 int shell_execute(const char* command)
 {
-    char segment[256];
+    char short_segment[256];
+    static char long_segment[65536];    /* one long command at a time */
+    static int long_busy;
+    char* segment = short_segment;
+    int capacity = (int)sizeof(short_segment);
+    int owns_long = 0;
     int length = 0;
     int single_quote = 0;
     int double_quote = 0;
@@ -88,7 +93,7 @@ int shell_execute(const char* command)
         }
         else if (!single_quote && !double_quote)
         {
-            if (at_end || c == ';')
+            if (at_end || c == ';' || c == '\n')
                 separator = 1;
             else if (c == '&' && command[i + 1] == '&')
             {
@@ -127,10 +132,18 @@ int shell_execute(const char* command)
 
         if (!at_end)
         {
-            if (length >= (int)sizeof(segment) - 1)
+            if (length >= capacity - 1 && !owns_long && !long_busy)
             {
-                print_error("Command is too long (maximum 255 characters).\n");
-                return 0;
+                for (int k = 0; k < length; k++) long_segment[k] = segment[k];
+                segment = long_segment;
+                capacity = (int)sizeof(long_segment);
+                long_busy = owns_long = 1;
+            }
+            if (length >= capacity - 1)
+            {
+                print_error("Command is too long.\n");
+                last_status = 0;
+                break;
             }
             segment[length++] = c;
         }
@@ -139,11 +152,13 @@ int shell_execute(const char* command)
             if (single_quote || double_quote)
             {
                 print_error("Unclosed quote in command.\n");
-                return 0;
+                last_status = 0;
             }
             break;
         }
     }
 
+    if (owns_long)
+        long_busy = 0;
     return last_status;
 }

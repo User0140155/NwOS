@@ -5,6 +5,7 @@
 #include "../fb.h"
 #include "../video/gma_vga.h"
 #include "../recovery/recovery.h"
+#include "../desk/desk.h"
 
 typedef struct
 {
@@ -24,6 +25,53 @@ static void cmd_talons(void);
 int read_line_key(void);
 static void cmd_usb_list(void) { cmd_usb(""); }
 static void cmd_openas(const char* args);
+
+static void cmd_taskkill(const char* args)
+{
+    const char* p = args ? args : "";
+    char name[64]; int n = 0, force = 0, result;
+    while (*p == ' ' || *p == '\t') p++;
+    if (p[0] == '-' && p[1] == 'n' && (p[2] == 0 || p[2] == ' ' || p[2] == '\t'))
+    {
+        force = 1; p += 2;
+        while (*p == ' ' || *p == '\t') p++;
+    }
+    while (*p && *p != ' ' && *p != '\t' && n < (int)sizeof(name) - 1)
+        name[n++] = *p++;
+    name[n] = 0;
+    while (*p == ' ' || *p == '\t') p++;
+    if (!n || *p)
+    {
+        print("Usage: taskkill <process> | taskkill -n <process>\n");
+        return;
+    }
+    result = desk_terminate_name(name, force, cmd_sudo);
+    if (result == 1)
+    {
+        print("Termination requested: "); print(name); print(" (Ctrl+C, 1.5 s grace period).\n");
+    }
+    else if (result == 2)
+    {
+        print("Force-terminated: "); print(name); print("\n");
+    }
+    else if (result == 3)
+    {
+        print("Force termination scheduled for current task: "); print(name); print("\n");
+    }
+    else if (result == -2)
+    {
+        print_error("Protected process/service. Use sudo taskkill -n <process> for an eligible managed process.\n");
+    }
+    else if (result == -4)
+    {
+        print_error("This is a kernel subsystem, not an independently terminable process.\n");
+    }
+    else
+    {
+        print_error("Process not found: "); print_error(name); print_error("\n");
+    }
+}
+
 void cmd_mv(const char* args);
 void cmd_cp(const char* args);
 
@@ -117,6 +165,7 @@ static const Command commands[] =
     CMD_ARG("NwEngine",     nwengine_start,   0),
     CMD    ("nwengine",     cmd_nwengine,     0),
     CMD_ARG("nwengine",     nwengine_start,   0),
+    CMD_ARG("taskkill",     cmd_taskkill,    "taskkill <process> | taskkill -n <process> - stop or force-stop a desktop task"),
     CMD_ARG("mv",           cmd_mv,           "mv <src> <dst> - move or rename"),
     CMD_ARG("cp",           cmd_cp,           "cp <src> <dst> - copy files and folders"),
     CMD    ("calc",         run_calc,        "calc   - Calculator"),
@@ -451,16 +500,12 @@ int execute_single_command(char* command)
             return 0;
         }
 
-        char nested[128];
-        const char* src = command + 5;
+        char* nested = command + 5;
 
-        while (*src == ' ' || *src == '\t')
-            src++;
+        while (*nested == ' ' || *nested == '\t')
+            nested++;
 
-        int length = 0;
-
-        while (*src && length < (int)sizeof(nested) - 1)
-            nested[length++] = *src++;
+        int length = command_name_length(nested);
 
         while (length > 0 &&
             (nested[length - 1] == ' ' ||
@@ -489,6 +534,15 @@ int execute_single_command(char* command)
         cmd_sudo = previous_sudo;
 
         return result;
+    }
+
+    /* Typing has no limit, but only these take their text at any length;
+       the others copy arguments into small fixed buffers. */
+    if (command_name_length(command) > 255 &&
+        strncmp(command, "echo ", 5) != 0 && strncmp(command, "write ", 6) != 0)
+    {
+        print_error("Arguments are too long for this command (echo and write take any length).\n");
+        return 0;
     }
 
     for (unsigned int i = 0; i < COMMAND_COUNT; i++)

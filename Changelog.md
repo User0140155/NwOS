@@ -17,3 +17,13 @@ Added:
 - Furry theme (command: Switch-theme furry, Default: Switch-theme default)
 - FlopTxt (App)
 - Legs for Talons (bird)
+
+# Update v2.5.1
+NwOS 2: v2.5.1    
+Added:
+- More words data
+- F7 Talk is now green
+- No limit for symbols
+- NwOS-Music Sound update
+- New Line with: shift + enter
+- Select, Copy, Paste (ctrl + c, ctrl + v)

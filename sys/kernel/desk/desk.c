@@ -13,6 +13,7 @@
 #include "../../../drivers/mouse.h"
 #include "../../../drivers/keyboard.h"
 #include "../network/net.h"
+#include "../network/rtl8822.h"
 #include "../audio/audio.h"
 #include "../audio/game_sfx.h"
 #include "../term/theme.h"
@@ -86,11 +87,15 @@ typedef struct {
     int wheel;
     int owns_audio;
     unsigned long long wake;
+    int terminate_pending;
+    unsigned long long terminate_at;
     unsigned int dirty;             /* bit 0 text, bit 1 graphics */
     uint32_t text_hash, gfx_hash;
     unsigned long long presented, scanned;
     unsigned long long cycles;      /* CPU time since the last sample */
     int cpu;                        /* percent of the last sample */
+    unsigned long long disk_io_bytes;
+    int disk_percent;
     struct { uintptr_t addr; size_t pages; } alloc[TRACKS];
 } desk_task;
 
@@ -181,11 +186,16 @@ static void sample_cpu(void)
 
     if (ms - since_ms < 1000) return;
     unsigned long long whole = (now - since) / 100u;
+    unsigned long long disk_total = 0;
+    for (int i = 0; i < DESK_SLOTS; i++) disk_total += tasks[i].disk_io_bytes;
     for (int i = 0; i < DESK_SLOTS; i++)
     {
         unsigned long long percent = whole ? tasks[i].cycles / whole : 0;
         tasks[i].cpu = percent > 100 ? 100 : (int)percent;
+        tasks[i].disk_percent = disk_total ? (int)(tasks[i].disk_io_bytes * 100ull / disk_total) : 0;
+        if (tasks[i].disk_percent > 100) tasks[i].disk_percent = 100;
         tasks[i].cycles = 0;
+        tasks[i].disk_io_bytes = 0;
     }
     since_ms = ms;
     since = now;
@@ -236,7 +246,7 @@ static int word_is(const char* s, const char* word)
     while (*s == ' ') s++;
     while (*word)
         if (*s++ != *word++) return 0;
-    return *s == '\0' || *s == ' ';
+    return *s == '\0' || *s == ' ' || *s == '\n';
 }
 
 static void prompt(void)
@@ -246,10 +256,12 @@ static void prompt(void)
     set_color(base_color);
 }
 
+/* lives in read_line.o, so every window has its own (see linker.ld) */
+char* shell_line_buffer(void);
+
 static void task_main(void)
 {
     static const char* const unused = 0;
-    char line[160];
     desk_task* t = current;
     (void)unused;
 
@@ -269,7 +281,10 @@ static void task_main(void)
     {
         prompt();
         console_passage_hotkey_enabled = 1;
-        read_line(line, 128);
+        console_multiline_enabled = 1;
+        char* line = shell_line_buffer();
+        read_line(line, 65536);
+        console_multiline_enabled = 0;
         console_passage_hotkey_enabled = 0;
         t->ctrl_c = 0;
         if (word_is(line, "exit")) break;
@@ -384,10 +399,14 @@ int desk_spawn(const char* cmd1, const char* cmd2, const char* title)
     t->wheel = 0;
     t->owns_audio = 0;
     t->wake = 0;
+    t->terminate_pending = 0;
+    t->terminate_at = 0;
     t->dirty = 1;
     t->text_hash = 0;
     t->cycles = 0;
     t->cpu = 0;
+    t->disk_io_bytes = 0;
+    t->disk_percent = 0;
 
     /* first switch "returns" into task_main with the ABI's stack alignment */
     uint64_t* sp = (uint64_t*)(t->stack + STACK_PAGES * 4096u);
@@ -431,6 +450,9 @@ unsigned int desk_run(void)
         if (t->state != T_LIVE) continue;
 
         now = timer_ms();
+        /* A normal taskkill first raises Ctrl+C; unresponsive tasks are
+         * reclaimed after a bounded grace period so they cannot leak memory. */
+        if (t->terminate_pending && now >= t->terminate_at) { release(t); continue; }
         /* a graphics window was closed and the program ignored Ctrl+C */
         if (t->close_gfx && !t->gfx_on) t->close_gfx = 0;
         if (t->close_gfx && now >= t->close_at) { release(t); continue; }
@@ -487,12 +509,120 @@ int desk_proc_info(int slot, desk_proc* out)
     out->title = t->title;
     out->graphics = t->gfx_on;
     out->cpu = t->cpu;
+    out->disk = t->disk_percent;
     out->bytes = region_size + STACK_PAGES * 4096ull + TEXT_W * TEXT_H * 4ull;
     if (t->gfx) out->bytes += GFX_W * GFX_H * 4ull;
     if (t->front) out->bytes += GFX_W * GFX_H * 4ull;
     for (int i = 0; i < TRACKS; i++)
         if (t->alloc[i].addr) out->bytes += t->alloc[i].pages * 4096ull;
     return 1;
+}
+
+static int name_char(int c)
+{
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+           (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.';
+}
+
+static int canonical_name(const char* in, char* out, size_t cap)
+{
+    size_t n = 0;
+    if (!in || !out || cap == 0) return 0;
+    while (*in && n + 1 < cap)
+    {
+        unsigned char c = (unsigned char)*in++;
+        if (!name_char(c)) continue; /* titles become one token: "NwOS Prompt" -> "NwOSPrompt" */
+        if (c >= 'A' && c <= 'Z') c = (unsigned char)(c + ('a' - 'A'));
+        out[n++] = (char)c;
+    }
+    out[n] = '\0';
+    return n != 0;
+}
+
+int desk_task_name(int slot, char* out, size_t cap)
+{
+    if (slot < 0 || slot >= DESK_SLOTS || desk_state(slot) == 0) return 0;
+    return canonical_name(tasks[slot].title, out, cap);
+}
+
+static int is_protected_service_name(const char* name)
+{
+    static const char* const protected_names[] = {
+        "kernel", "nwoskernel", "init", "idle", "scheduler",
+        "memorymanager", "filesystem", "desktop", "display",
+        "input", "network", "audio", "shellruntime", "compositor", 0
+    };
+    char key[48];
+    if (!canonical_name(name, key, sizeof(key))) return 0;
+    for (int i = 0; protected_names[i]; i++)
+        if (strcmp(key, protected_names[i]) == 0) return 1;
+    return 0;
+}
+
+/* 1 = graceful request, 2 = immediate force, 3 = force current task after it returns,
+ * -1 = not found, -2 = privilege required. */
+int desk_terminate_slot(int slot, int force, int privileged)
+{
+    desk_task* t;
+    char key[48];
+    if (slot < 0 || slot >= DESK_SLOTS || desk_state(slot) == 0) return -1;
+    t = &tasks[slot];
+    (void)canonical_name(t->title, key, sizeof(key));
+
+    /* The graphical shell prompt is user-visible but system-managed. */
+    if (strcmp(key, "nwosprompt") == 0 && (!force || !privileged))
+        return -2;
+    if (force && strcmp(key, "nwosprompt") == 0 && !privileged)
+        return -2;
+
+    if (current == t)
+    {
+        /* Never free the stack currently executing taskkill. Raise the task-local
+         * cancel flag and let the VM unwind; the deadline is a fallback for native
+         * tasks that do not poll for cancellation. */
+        t->ctrl_c = 1;
+        t->terminate_pending = 1;
+        t->terminate_at = timer_ms() + 1500;
+        t->wake = 0;
+        return force ? 3 : 1;
+    }
+
+    if (force)
+    {
+        if (is_protected_service_name(key) && !privileged) return -2;
+        release(t);
+        return 2;
+    }
+
+    if (!t->terminate_pending)
+    {
+        t->ctrl_c = 1;
+        t->terminate_pending = 1;
+        t->terminate_at = timer_ms() + 1500;
+        t->wake = 0;
+    }
+    return 1;
+}
+
+int desk_terminate_name(const char* name, int force, int privileged)
+{
+    char wanted[48], found[48];
+    if (!canonical_name(name, wanted, sizeof(wanted))) return -1;
+    if (is_protected_service_name(wanted)) return privileged ? -4 : -2;
+    for (int i = 0; i < DESK_SLOTS; i++)
+    {
+        if (!desk_task_name(i, found, sizeof(found))) continue;
+        if (strcmp(wanted, found) == 0)
+            return desk_terminate_slot(i, force, privileged);
+    }
+    return -1;
+}
+
+void desk_track_disk_io(unsigned int bytes)
+{
+    if (!current || bytes == 0) return;
+    if (current->disk_io_bytes <= 0xFFFFFFFFFFFFFFFFull - bytes)
+        current->disk_io_bytes += bytes;
 }
 
 void desk_kill(int slot)
@@ -1315,6 +1445,8 @@ int desk_shi(int op, int a)
         case 170: return net_detect();
         case 171: return net_link_status();
         case 172: return net_is_ready();
+        case 174: return rtl8822_present();
+        case 175: return rtl8822_initialized();
         case 173:
         {
             int slot = desk_spawn("net", 0, "Network details");

@@ -1090,8 +1090,8 @@ static uint64_t native_sys_uname(uint64_t address)
 
     native_copy_string(uts + 0 * 65, 65, "NwOS");
     native_copy_string(uts + 1 * 65, 65, "nwos");
-    native_copy_string(uts + 2 * 65, 65, "2.5.0");
-    native_copy_string(uts + 3 * 65, 65, "NwOS 2 2.5.0");
+    native_copy_string(uts + 2 * 65, 65, "2.5.1");
+    native_copy_string(uts + 3 * 65, 65, "NwOS 2 2.5.1");
     native_copy_string(uts + 4 * 65, 65, "x86_64");
     native_copy_string(uts + 5 * 65, 65, "(none)");
 
@@ -1577,11 +1577,13 @@ static uint64_t user_readline(uint64_t address, uint64_t capacity)
 {
     if (!user_range_ok(address, capacity) || capacity < 2)
         return 0;
-    if (capacity > 4096)
-        capacity = 4096;
+    if (capacity > 65536)
+        capacity = 65536;
 
     console_passage_hotkey_enabled = 1;
+    console_multiline_enabled = 1;
     read_line((char *)(uintptr_t)address, (int)capacity);
+    console_multiline_enabled = 0;
     console_passage_hotkey_enabled = 0;
 
     const char *text = (const char *)(uintptr_t)address;

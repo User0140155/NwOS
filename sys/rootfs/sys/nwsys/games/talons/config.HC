@@ -37,22 +37,11 @@
 #define KEY_LEFT     261
 #define KEY_RIGHT    262
 
-// Snd() ids: 0 = silence, 8..17 = low C major pentatonic notes (C3..A4)
-#define SOUND_REST   0
-#define SOUND_ONE    8
-#define SOUND_TWO    9
-#define SOUND_THREE  10
-#define SOUND_FOUR   11
-#define SOUND_FIVE   12
-#define SOUND_SIX    13
-#define SOUND_SEVEN  14
-#define SOUND_EIGHT  15
-#define SOUND_NINE   16
-#define SOUND_TEN    17
-#define SOUND_COUNT  10
-
-#define MUSIC_GAP_MIN 90         // ms between random notes
-#define MUSIC_GAP_VAR 61         // + 0..60 -> 90..150 ms
+// TempleOS sound: Play() runs music notation, SndOna(ona) plays a PC speaker
+// square-wave note (ona 60 = A440, 0 = rest), SongMute(1) mutes the song.
+#define ONA_REST     0
+#define ONA_FISH     74         // Snd(74) when a fish is snatched
+#define ONA_BEEP     62         // Beep() default ona when crashing
 
 // talons (legs) appear while swooping down toward the river
 #define LEG_ALT      220         // start showing below this altitude

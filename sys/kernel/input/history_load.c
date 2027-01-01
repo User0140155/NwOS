@@ -3,6 +3,7 @@
 static void history_check_size(void);
 
 int console_passage_hotkey_enabled = 0;
+int console_multiline_enabled = 0;  /* Shift+Enter, at the shell prompt */
 
 char cmd_history[MAX_HISTORY_COMMANDS][MAX_CMD_LENGTH];
 int history_count = 0;
@@ -84,7 +85,9 @@ void history_load(void)
             {
                 if (char_idx < MAX_CMD_LENGTH - 1)
                 {
-                    cmd_history[line_idx][char_idx++] = buffer[i];
+                    /* \x01 stands for a Shift+Enter line break */
+                    cmd_history[line_idx][char_idx++] =
+                        buffer[i] == 1 ? '\n' : buffer[i];
                 }
             }
             i++;
@@ -121,12 +124,28 @@ void history_save(void)
     int pos = 0;
     accum[0] = '\0';
 
-    for (int i = 0; i < history_count; i++)
+    /* keep the newest entries that fit */
+    int first = history_count;
+    int used = 0;
+
+    while (first > 0)
+    {
+        int len = 0;
+
+        while (cmd_history[first - 1][len] != '\0') len++;
+        if (used + len + 1 > (int)sizeof(accum) - 1)
+            break;
+        used += len + 1;
+        first--;
+    }
+    for (int i = first; i < history_count; i++)
     {
         int j = 0;
-        while (cmd_history[i][j] != '\0' && pos < (int)sizeof(accum) - 3)
+
+        while (cmd_history[i][j] != '\0')
         {
-            accum[pos++] = cmd_history[i][j++];
+            accum[pos++] = cmd_history[i][j] == '\n' ? 1 : cmd_history[i][j];
+            j++;
         }
         accum[pos++] = '\n';
     }

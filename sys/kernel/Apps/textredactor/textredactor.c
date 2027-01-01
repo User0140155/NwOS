@@ -4,6 +4,10 @@ uint8_t keyboard_get_last_event_modifiers(void);
 #include "../../kernel.h"
 #include "../../../../drivers/keyboard.h"
 #include "../../memory/pmm.h"
+#include "../../../../drivers/mouse.h"
+#include "../../input/clipboard.h"
+
+unsigned long long timer_ms(void);
 
 void fb_draw_char(int x, int y, char c, unsigned char color);
 void print(const char* text);
@@ -49,6 +53,10 @@ extern int term_rows;
 #define REDACTOR_PAGE_SIZE 4096u
 
 static unsigned char* editor_text = 0;
+static unsigned char* editor_mark = 0;  /* 1 = made by F7, drawn green */
+static int view_top = 0;                /* first line on screen */
+static int select_on = 0;
+static unsigned int select_a = 0, select_b = 0;  /* byte offsets, b excluded */
 static unsigned int* editor_offsets = 0;
 static unsigned int editor_text_len = 0;
 static int editor_lines = 1;
@@ -90,7 +98,7 @@ static int editor_alloc(void)
     uint64_t phys = 0;
     unsigned int offset_bytes;
 
-    if (editor_text != 0 && editor_offsets != 0)
+    if (editor_text != 0 && editor_offsets != 0 && editor_mark != 0)
         return 1;
 
     offset_bytes = (REDACTOR_MAX_LINES + 1u) * (unsigned int)sizeof(unsigned int);
@@ -99,9 +107,15 @@ static int editor_alloc(void)
                                                   REDACTOR_PAGE_SIZE, &phys);
     editor_offsets = (unsigned int*)pmm_alloc_dma32(offset_bytes,
                                                     REDACTOR_PAGE_SIZE, &phys);
+    editor_mark = (unsigned char*)pmm_alloc_dma32(REDACTOR_MAX_FILE_SIZE,
+                                                  REDACTOR_PAGE_SIZE, &phys);
 
-    if (editor_text == 0 || editor_offsets == 0)
+    if (editor_text == 0 || editor_offsets == 0 || editor_mark == 0)
     {
+        if (editor_mark != 0)
+            pmm_free_pages((uintptr_t)editor_mark,
+                           REDACTOR_MAX_FILE_SIZE / REDACTOR_PAGE_SIZE);
+        editor_mark = 0;
         if (editor_text != 0)
             pmm_free_pages((uintptr_t)editor_text,
                            REDACTOR_MAX_FILE_SIZE / REDACTOR_PAGE_SIZE);
@@ -130,8 +144,13 @@ static void editor_release(void)
                        (offset_bytes + REDACTOR_PAGE_SIZE - 1u) /
                        REDACTOR_PAGE_SIZE);
 
+    if (editor_mark != 0)
+        pmm_free_pages((uintptr_t)editor_mark,
+                       REDACTOR_MAX_FILE_SIZE / REDACTOR_PAGE_SIZE);
+
     editor_text = 0;
     editor_offsets = 0;
+    editor_mark = 0;
     editor_text_len = 0;
 }
 
@@ -170,6 +189,8 @@ static void editor_clear_buffer(void)
     cursor_col = 0;
     editor_dirty = 0;
     editor_truncated = 0;
+    view_top = 0;
+    select_on = 0;
     editor_set_status("Ready");
 }
 
@@ -226,6 +247,8 @@ static void editor_load_file(const char* filename)
         return;
     }
 
+    for (unsigned int i = 0; i < editor_text_len; i++)
+        editor_mark[i] = 0;
     editor_rebuild_offsets();
     cursor_line = 0;
     cursor_col = 0;
@@ -261,12 +284,32 @@ static void editor_draw_text_at(int x, int y, const char* text,
 
 static int editor_first_line(void)
 {
-    int first = 0;
-    int visible = editor_visible_lines();
-    if (cursor_line >= visible) first = cursor_line - visible + 1;
-    if (first + visible > editor_lines) first = editor_lines - visible;
-    if (first < 0) first = 0;
-    return first;
+    return view_top;
+}
+
+static void editor_clamp_view(void)
+{
+    int last = editor_lines - editor_visible_lines();
+
+    if (view_top > last) view_top = last;
+    if (view_top < 0) view_top = 0;
+}
+
+/* After a key the cursor must be on screen; the wheel may leave it. */
+static void editor_show_cursor(void)
+{
+    if (cursor_line < view_top) view_top = cursor_line;
+    if (cursor_line >= view_top + editor_visible_lines())
+        view_top = cursor_line - editor_visible_lines() + 1;
+    editor_clamp_view();
+}
+
+static int editor_selected(unsigned int at)
+{
+    unsigned int lo = select_a < select_b ? select_a : select_b;
+    unsigned int hi = select_a < select_b ? select_b : select_a;
+
+    return select_on && at >= lo && at < hi;
 }
 
 static int editor_horizontal_start(void)
@@ -325,16 +368,27 @@ static void editor_draw_line(int line, int screen_row, int horizontal_start)
         unsigned char color = COLOR_LIGHT_GRAY;
 
         if (source_col < length)
-            c = (char)editor_text[editor_offsets[line] + (unsigned int)source_col];
+        {
+            unsigned int at = editor_offsets[line] + (unsigned int)source_col;
+
+            c = (char)editor_text[at];
+            if (editor_mark[at])
+                color = 0x0A;           /* light green */
+        }
         if (line == cursor_line && source_col == cursor_col)
             color = COLOR_WHITE;
         if (line == cursor_line && source_col == cursor_col && source_col >= length)
             c = '_';
+        /* <= length: the line break itself can be selected */
+        if (source_col <= length &&
+            editor_selected(editor_offsets[line] + (unsigned int)source_col))
+            color = 0x71;               /* blue on grey */
 
         editor_draw_char_at(REDACTOR_TEXT_X + j, screen_row, c, color);
     }
 
-    if (line == cursor_line && cursor_col == length && cursor_col < horizontal_start + text_width)
+    if (!select_on && line == cursor_line && cursor_col == length &&
+        cursor_col < horizontal_start + text_width)
     {
         int x = REDACTOR_TEXT_X + cursor_col - horizontal_start;
         if (x >= REDACTOR_TEXT_X && x < WIDTH)
@@ -379,7 +433,7 @@ static void editor_draw_header(const char* filename)
 
     editor_fill_row(help_row, ' ', COLOR_LIGHT_GRAY);
     editor_draw_text_at(0, help_row,
-        "Arrows Move  Enter Newline  Backspace Delete  Tab Spaces  F5 Build",
+        "Mouse Select  Wheel Scroll  Ctrl+C Copy  Ctrl+V Paste  F5 Build",
         COLOR_LIGHT_GRAY);
 
     for (row = 3 + editor_visible_lines(); row < separator_row; row++)
@@ -615,9 +669,13 @@ static int editor_insert_char(char value)
     pos = editor_offsets[cursor_line] + (unsigned int)cursor_col;
 
     for (i = editor_text_len; i > pos; i--)
+    {
         editor_text[i] = editor_text[i - 1];
+        editor_mark[i] = editor_mark[i - 1];
+    }
 
     editor_text[pos] = (unsigned char)value;
+    editor_mark[pos] = 0;
     editor_text_len++;
     editor_shift_offsets_after(cursor_line, 1);
 
@@ -636,7 +694,10 @@ static void editor_remove_byte(unsigned int pos)
         return;
 
     for (i = pos; i + 1u < editor_text_len; i++)
+    {
         editor_text[i] = editor_text[i + 1u];
+        editor_mark[i] = editor_mark[i + 1u];
+    }
 
     editor_text_len--;
 }
@@ -734,9 +795,13 @@ static int editor_newline(void)
     pos = editor_offsets[cursor_line] + (unsigned int)cursor_col;
 
     for (i = (int)editor_text_len; i > (int)pos; i--)
+    {
         editor_text[i] = editor_text[i - 1];
+        editor_mark[i] = editor_mark[i - 1];
+    }
 
     editor_text[pos] = '\n';
+    editor_mark[pos] = 0;
     editor_text_len++;
 
     for (i = editor_lines; i > cursor_line + 1; i--)
@@ -749,6 +814,193 @@ static int editor_newline(void)
     editor_dirty = 1;
     editor_set_status("Modified");
     return 1;
+}
+
+static void editor_cursor_to(unsigned int at)
+{
+    int lo = 0, hi = editor_lines - 1;
+
+    while (lo < hi)
+    {
+        int mid = (lo + hi + 1) / 2;
+
+        if (editor_offsets[mid] <= at) lo = mid;
+        else hi = mid - 1;
+    }
+    cursor_line = lo;
+    cursor_col = (int)(at - editor_offsets[lo]);
+}
+
+static int editor_delete_selection(void)
+{
+    unsigned int lo = select_a < select_b ? select_a : select_b;
+    unsigned int hi = select_a < select_b ? select_b : select_a;
+    unsigned int i, n;
+
+    if (!select_on)
+        return 0;
+    select_on = 0;
+    if (hi > editor_text_len) hi = editor_text_len;
+    if (hi <= lo)
+        return 0;
+    n = hi - lo;
+    for (i = lo; i + n < editor_text_len; i++)
+    {
+        editor_text[i] = editor_text[i + n];
+        editor_mark[i] = editor_mark[i + n];
+    }
+    editor_text_len -= n;
+    editor_rebuild_offsets();
+    editor_cursor_to(lo);
+    editor_dirty = 1;
+    editor_set_status("Modified");
+    return 1;
+}
+
+static void editor_copy(void)
+{
+    unsigned int lo = select_a < select_b ? select_a : select_b;
+    unsigned int hi = select_a < select_b ? select_b : select_a;
+    unsigned int i;
+
+    if (!select_on)
+        return;
+    clipboard_begin();
+    for (i = lo; i < hi && i < editor_text_len; i++)
+        clipboard_add((char)editor_text[i]);
+    editor_set_status(hi - lo > CLIPBOARD_CAP ? "Copied (first 64 KiB only)"
+                                              : "Copied");
+}
+
+static void editor_paste(void)
+{
+    unsigned int size, pos, i, n = 0, at = 0;
+    const char* clip = clipboard_get(&size);
+
+    for (i = 0; i < size; i++)
+        if (clip[i] != '\r') n++;
+    if (n == 0)
+        return;
+    (void)editor_delete_selection();
+    if (editor_text_len + n > REDACTOR_MAX_FILE_SIZE)
+    {
+        editor_set_status("File limit reached (4 MiB)");
+        return;
+    }
+    pos = editor_offsets[cursor_line] + (unsigned int)cursor_col;
+    for (i = editor_text_len; i > pos; i--)
+    {
+        editor_text[i - 1 + n] = editor_text[i - 1];
+        editor_mark[i - 1 + n] = editor_mark[i - 1];
+    }
+    for (i = 0; i < size; i++)
+    {
+        if (clip[i] == '\r')
+            continue;
+        editor_text[pos + at] = (unsigned char)clip[i];
+        editor_mark[pos + at] = 0;
+        at++;
+    }
+    editor_text_len += n;
+    editor_rebuild_offsets();
+    editor_cursor_to(pos + n);
+    editor_dirty = 1;
+    editor_set_status("Pasted");
+}
+
+static void editor_redraw_text(void)
+{
+    int row;
+
+    for (row = 0; row < editor_visible_lines(); row++)
+        editor_draw_line(view_top + row, REDACTOR_TEXT_Y + row,
+                         editor_horizontal_start());
+    editor_draw_status();
+}
+
+static int mouse_down = 0;
+static void editor_mouse(void)
+{
+    static unsigned long long scrolled_at;
+    int x, y, row, line, col, length, hstart;
+    unsigned int at;
+
+    if (!(mouse_buttons() & 1))
+    {
+        mouse_down = 0;
+        return;
+    }
+    x = mouse_x() / 8;                  /* fb_draw_char cells are 8x8 */
+    y = mouse_y() / 8;
+    row = y - REDACTOR_TEXT_Y;
+
+    if (!mouse_down && (row < 0 || row >= editor_visible_lines()))
+        return;
+    if (mouse_down && (row < 0 || row >= editor_visible_lines()) &&
+        timer_ms() - scrolled_at >= 60)
+    {
+        scrolled_at = timer_ms();
+        view_top += row < 0 ? -1 : 1;
+        editor_clamp_view();
+    }
+    if (row < 0) row = 0;
+    if (row >= editor_visible_lines()) row = editor_visible_lines() - 1;
+
+    hstart = editor_horizontal_start();
+    line = view_top + row;
+    if (line >= editor_lines) line = editor_lines - 1;
+    col = x - REDACTOR_TEXT_X + hstart;
+    if (col < 0) col = 0;
+    length = editor_line_length(line);
+    if (col > length) col = length;
+    at = editor_offsets[line] + (unsigned int)col;
+
+    if (!mouse_down)
+    {
+        mouse_down = 1;
+        select_on = 0;
+        select_a = select_b = at;
+    }
+    else if (at == select_b)
+        return;
+    else
+    {
+        select_b = at;
+        select_on = select_a != select_b;
+    }
+    cursor_line = line;
+    cursor_col = col;
+    editor_redraw_text();
+}
+
+/* Like keyboard_getkey(), but the mouse works while waiting. */
+static int editor_wait_key(void)
+{
+    int key;
+
+    for (;;)
+    {
+        int wheel;
+
+        key = keyboard_pollkey();
+        if (key != KEY_NONE)
+            break;
+        if (keyboard_take_ctrl_c())
+            return 3;
+
+        wheel = mouse_take_wheel();
+        if (wheel)
+        {
+            view_top -= wheel * 3;
+            editor_clamp_view();
+            editor_redraw_text();
+        }
+        editor_mouse();
+        __asm__ volatile ("pause");
+    }
+    if (key == 3)
+        (void)keyboard_take_ctrl_c();
+    return key;
 }
 
 static int editor_is_ctrl_s(int key)
@@ -802,11 +1054,12 @@ void redactor(const char* filename)
     }
 
     clear();
+    mouse_down = 0;
     editor_draw_all(filename);
 
     while (1)
     {
-        int key = keyboard_getkey();
+        int key = editor_wait_key();
         int old_line = cursor_line;
         int old_first = editor_first_line();
         int old_hstart = editor_horizontal_start();
@@ -840,6 +1093,40 @@ void redactor(const char* filename)
             }
             editor_draw_status();
             continue;
+        }
+
+        if (key == 3)                   /* Ctrl+C: copy the selection */
+        {
+            editor_copy();
+            editor_draw_status();
+            continue;
+        }
+
+        if (key == 22)                  /* Ctrl+V */
+        {
+            editor_paste();
+            editor_show_cursor();
+            editor_redraw_text();
+            continue;
+        }
+
+        if (select_on)
+        {
+            int printable = (key >= 32 && key <= 126) || key == KEY_TAB ||
+                            key == KEY_ENTER;
+
+            if (key == KEY_BACKSPACE || key == KEY_DELETE || printable)
+            {
+                (void)editor_delete_selection();
+                editor_show_cursor();
+                if (!printable)
+                {
+                    editor_redraw_text();
+                    continue;
+                }
+            }
+            select_on = 0;
+            redraw_all = 1;             /* take the highlight away */
         }
 
         if (key == KEY_LEFT)
@@ -906,17 +1193,17 @@ void redactor(const char* filename)
         else if (key == KEY_BACKSPACE)
         {
             structural_change = editor_backspace();
-            redraw_all = structural_change;
+            redraw_all |= structural_change;
         }
         else if (key == KEY_DELETE)
         {
             structural_change = editor_delete_forward();
-            redraw_all = structural_change;
+            redraw_all |= structural_change;
         }
         else if (key == KEY_ENTER)
         {
             structural_change = editor_newline();
-            redraw_all = structural_change;
+            redraw_all |= structural_change;
         }
         else if (godkeys_kind(key, keyboard_get_last_event_modifiers()) == GODKEY_WORDS)
         {
@@ -925,7 +1212,11 @@ void redactor(const char* filename)
             int n;
             godkeys_phrase(words, (int)sizeof(words));
             for (n = 0; words[n]; n++)
+            {
                 if (!editor_insert_char(words[n])) break;
+                editor_mark[editor_offsets[cursor_line] +
+                            (unsigned int)cursor_col - 1u] = 1;
+            }
         }
         else if (key == KEY_TAB)
         {
@@ -941,6 +1232,10 @@ void redactor(const char* filename)
         {
             /* Ignore unmapped function and modifier keys. */
         }
+
+        editor_show_cursor();
+        if (editor_first_line() != old_first)
+            redraw_all = 1;
 
         if (redraw_all)
         {

@@ -150,7 +150,7 @@ extern char cfg_lang[UI_LANG_MAX];
     X(UI_GTERM_OUTPUT_HINT, "Output is shown in this terminal window.", "Вывод показан в этом окне терминала.", "Виводиться у цьому вікні термінала.") \
     X(UI_GTERM_BANNER1, "NwOS terminal - every console command work here.\n", "Терминал NwOS - здесь работают все команды консоли.\n", "Термінал NwOS - тут працюють усі команди консолі.\n") \
     X(UI_GTERM_BANNER2, "type help. PgUp/PgDn scroll, Up/Down history\n", "Введите help. PgUp/PgDn - прокрутка, Up/Down - история\n", "Введіть help. PgUp/PgDn - прокрутка, Up/Down - історія\n") \
-    X(UI_GTERM_BANNER3, "copyright (c) User0140155 NwOS\n\n", "copyright (c) User0140155 NwOS\n\n", "copyright (c) User0140155 NwOS\n\n") \
+    X(UI_GTERM_BANNER3, "copyright (c) 2026-2027 User0140155\n\n", "copyright (c) 2026-2027 User0140155\n\n", "copyright (c) 2026-2027 User0140155\n\n") \
     X(UI_GTERM_STARTED, "\n[program finished]\n", "\n[программа завершена]\n", "\n[програму завершено]\n") \
     X(UI_GTERM_STOPPED, "\n[stopped by Ctrl+C]\n", "\n[остановлено Ctrl+C]\n", "\n[зупинено Ctrl+C]\n") \
     X(UI_GTERM_USAGE, "Usage: run <file.nwo>\n", "Использование: run <file.nwo>\n", "Використання: run <file.nwo>\n") \

@@ -3,6 +3,7 @@
 #define NWOS_INCLUDE_UTF8_H
 #include "nwos_internal.h"
 #include "theme.h"
+#include "../input/clipboard.h"
 
 static void term_draw_cell_transparent(int cx, int cy, uint32_t c, unsigned char color);
 
@@ -25,6 +26,84 @@ int view_offset = 0;
 
 int terminal_display_initialized = 0;
 int term_rows = 60;
+
+/* Mouse selection, in logical lines. Each window has its own. */
+static int sel_on;
+static int sel_a_line, sel_a_col, sel_b_line, sel_b_col;
+
+/* While a line is being edited, where its cursor is (-1: last line). */
+int term_input_line = -1;
+int term_input_col = 0;
+
+void terminal_select_clear(void)
+{
+    sel_on = 0;
+}
+
+int terminal_select_active(void)
+{
+    return sel_on;
+}
+
+void terminal_select_set(int a_line, int a_col, int b_line, int b_col)
+{
+    sel_on = 1;
+    sel_a_line = a_line; sel_a_col = a_col;
+    sel_b_line = b_line; sel_b_col = b_col;
+}
+
+static void select_bounds(int* from, int* to)
+{
+    int a = sel_a_line * WIDTH + sel_a_col;
+    int b = sel_b_line * WIDTH + sel_b_col;
+
+    *from = a < b ? a : b;
+    *to = a < b ? b : a;
+}
+
+unsigned char terminal_cell_color(int logical_line, int col, unsigned char color)
+{
+    int from, to, at;
+
+    if (!sel_on)
+        return color;
+    select_bounds(&from, &to);
+    at = logical_line * WIDTH + col;
+    if (at < from || at > to)
+        return color;
+    return (unsigned char)((TERM_COLOR_LIGHT_GRAY << 4) | TERM_COLOR_BLUE);
+}
+
+void terminal_select_copy(void)
+{
+    int from, to, line;
+
+    if (!sel_on)
+        return;
+    select_bounds(&from, &to);
+    clipboard_begin();
+
+    for (line = from / WIDTH; line <= to / WIDTH && line < line_count; line++)
+    {
+        const uint32_t* cells = line_buffer[(line_start + line) % SCROLLBACK_LINES];
+        int first = line == from / WIDTH ? from % WIDTH : 0;
+        int last = line == to / WIDTH ? to % WIDTH : WIDTH - 1;
+        int full = (cells[WIDTH - 1] & 0xFFFFu) != ' ';
+        int end = last, x;
+
+        while (end >= first && (cells[end] & 0xFFFFu) == ' ')
+            end--;
+        for (x = first; x <= end; x++)
+        {
+            uint32_t c = cells[x] & 0xFFFFu;
+
+            clipboard_add(c >= 32 && c < 127 ? (char)c : '?');
+        }
+        /* a line filled to the edge goes on in the next one */
+        if (line < to / WIDTH && !full)
+            clipboard_add('\n');
+    }
+}
 
 /* A new terminal window starts from a clean console. */
 void terminal_console_defaults(int rows)
@@ -155,8 +234,9 @@ void terminal_draw_stored_cell(int physical_line, int col, int screen_row)
         return;
 
     uint32_t cell = line_buffer[physical_line][col];
+    int logical = (physical_line - line_start + SCROLLBACK_LINES) % SCROLLBACK_LINES;
     term_draw_cell_mode(col, screen_row, cell & 0xFFFFu,
-                        (unsigned char)(cell >> 16));
+                        terminal_cell_color(logical, col, (unsigned char)(cell >> 16)));
 }
 
 void terminal_draw_row(int logical_line, int screen_row)
@@ -170,6 +250,7 @@ void terminal_draw_row(int logical_line, int screen_row)
     {
         uint32_t cell = line_buffer[idx][x];
         term_draw_cell_mode(x, screen_row, cell & 0xFFFFu,
-                            (unsigned char)(cell >> 16));
+                            terminal_cell_color(logical_line, x,
+                                                (unsigned char)(cell >> 16)));
     }
 }
